@@ -30,7 +30,7 @@
           {
             "type": "command",
             "command": "northstar hook Stop",
-            "timeout": 30
+            "timeout": 600
           }
         ]
       }

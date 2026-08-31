@@ -19,7 +19,7 @@ from northstar.core import (
 )
 
 
-TASK_VERSION = 1
+TASK_VERSION = 2
 INTENT_FIELDS = (
     "goal",
     "explicit_constraints",
@@ -28,6 +28,25 @@ INTENT_FIELDS = (
 )
 PHASE_AWAITING_INTENT = "awaiting_intent"
 PHASE_EXECUTING = "executing"
+PHASE_AWAITING_ADMISSION = "awaiting_admission"
+PHASE_ADMITTED = "admitted"
+PHASE_WITHHELD = "withheld"
+
+CHECK_CONFIRMED_SUCCESS = "confirmed success"
+CHECK_CONFIRMED_FAILURE = "confirmed failure"
+CHECK_AMBIGUOUS = "ambiguous result"
+CHECK_NOT_VERIFIED = "not verified"
+CHECK_STATES = frozenset(
+    {
+        CHECK_CONFIRMED_SUCCESS,
+        CHECK_CONFIRMED_FAILURE,
+        CHECK_AMBIGUOUS,
+        CHECK_NOT_VERIFIED,
+    }
+)
+ADMISSION_ADMITTED = "admitted"
+ADMISSION_WITHHELD = "withheld"
+ADMISSION_STATES = frozenset({ADMISSION_ADMITTED, ADMISSION_WITHHELD})
 
 
 @dataclass(frozen=True)
@@ -58,6 +77,92 @@ class UserMessage:
 
 
 @dataclass(frozen=True)
+class UntrackedFileEvidence:
+    path: str
+    kind: str
+    size_bytes: int
+    sha256: str
+    content: str | None
+    content_truncated: bool
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "path": self.path,
+            "kind": self.kind,
+            "size_bytes": self.size_bytes,
+            "sha256": self.sha256,
+            "content": self.content,
+            "content_truncated": self.content_truncated,
+        }
+
+
+@dataclass(frozen=True)
+class CheckEvidence:
+    command: tuple[str, ...]
+    timeout_seconds: int
+    started_at: str | None
+    ended_at: str | None
+    exit_code: int | None
+    stdout: str
+    stderr: str
+    output_truncated: bool
+    state: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "command": list(self.command),
+            "timeout_seconds": self.timeout_seconds,
+            "started_at": self.started_at,
+            "ended_at": self.ended_at,
+            "exit_code": self.exit_code,
+            "stdout": self.stdout,
+            "stderr": self.stderr,
+            "output_truncated": self.output_truncated,
+            "state": self.state,
+        }
+
+
+@dataclass(frozen=True)
+class Evidence:
+    fingerprint: str
+    collected_at: str
+    proposed_final_message: str
+    tracked_diff: str
+    tracked_diff_truncated: bool
+    untracked_files: tuple[UntrackedFileEvidence, ...]
+    checks: tuple[CheckEvidence, ...]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "fingerprint": self.fingerprint,
+            "collected_at": self.collected_at,
+            "proposed_final_message": self.proposed_final_message,
+            "tracked_diff": self.tracked_diff,
+            "tracked_diff_truncated": self.tracked_diff_truncated,
+            "untracked_files": [item.to_dict() for item in self.untracked_files],
+            "checks": [check.to_dict() for check in self.checks],
+        }
+
+
+@dataclass(frozen=True)
+class Admission:
+    fingerprint: str
+    status: str
+    reasons: tuple[str, ...]
+    recorded_at: str
+    source: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "fingerprint": self.fingerprint,
+            "status": self.status,
+            "reasons": list(self.reasons),
+            "recorded_at": self.recorded_at,
+            "source": self.source,
+        }
+
+
+@dataclass(frozen=True)
 class Task:
     version: int
     session_id: str
@@ -68,6 +173,9 @@ class Task:
     intent: Intent | None
     intent_message_count: int
     phase: str
+    evidence: Evidence | None
+    admission: Admission | None
+    review_requested_fingerprint: str | None
     events: tuple[dict[str, Any], ...]
 
     @property
@@ -88,6 +196,11 @@ class Task:
             "intent": None if self.intent is None else self.intent.to_dict(),
             "intent_message_count": self.intent_message_count,
             "phase": self.phase,
+            "evidence": None if self.evidence is None else self.evidence.to_dict(),
+            "admission": (
+                None if self.admission is None else self.admission.to_dict()
+            ),
+            "review_requested_fingerprint": self.review_requested_fingerprint,
             "events": list(self.events),
         }
 
@@ -133,8 +246,12 @@ def start_or_update_task(
         )
         updated = replace(
             task,
+            version=TASK_VERSION,
             user_messages=task.user_messages + (message,),
             phase=PHASE_AWAITING_INTENT,
+            evidence=None,
+            admission=None,
+            review_requested_fingerprint=None,
             events=events,
         )
         _write_task(path, updated)
@@ -162,6 +279,9 @@ def start_or_update_task(
         intent=None,
         intent_message_count=0,
         phase=PHASE_AWAITING_INTENT,
+        evidence=None,
+        admission=None,
+        review_requested_fingerprint=None,
         events=(
             {
                 "sequence": 1,
@@ -196,13 +316,111 @@ def record_intent(
     )
     updated = replace(
         task,
+        version=TASK_VERSION,
         intent=intent,
         intent_message_count=message_count,
         phase=PHASE_EXECUTING,
+        evidence=None,
+        admission=None,
+        review_requested_fingerprint=None,
         events=events,
     )
     _write_task(task_path(repository, session_id), updated)
     return updated, True
+
+
+def store_evidence(
+    repository: Repository, *, session_id: str, evidence: Evidence
+) -> Task:
+    """Replace stale completion state with evidence for one repository fingerprint."""
+
+    task = load_task(repository, session_id)
+    if not task.intent_is_current:
+        raise NorthstarError("cannot collect completion evidence before intent is current")
+    events = task.events + (
+        {
+            "sequence": len(task.events) + 1,
+            "type": "evidence_collected",
+            "fingerprint": evidence.fingerprint,
+            "check_states": [check.state for check in evidence.checks],
+        },
+    )
+    updated = replace(
+        task,
+        version=TASK_VERSION,
+        phase=PHASE_EXECUTING,
+        evidence=evidence,
+        admission=None,
+        review_requested_fingerprint=None,
+        events=events,
+    )
+    _write_task(task_path(repository, session_id), updated)
+    return updated
+
+
+def request_admission_review(
+    repository: Repository, *, session_id: str, fingerprint: str
+) -> Task:
+    """Mark current evidence as awaiting the active agent's semantic review."""
+
+    task = load_task(repository, session_id)
+    if task.evidence is None or task.evidence.fingerprint != fingerprint:
+        raise NorthstarError("cannot request admission review without matching evidence")
+    if task.review_requested_fingerprint == fingerprint and task.admission is None:
+        return task
+    events = task.events + (
+        {
+            "sequence": len(task.events) + 1,
+            "type": "admission_review_requested",
+            "fingerprint": fingerprint,
+        },
+    )
+    updated = replace(
+        task,
+        version=TASK_VERSION,
+        phase=PHASE_AWAITING_ADMISSION,
+        admission=None,
+        review_requested_fingerprint=fingerprint,
+        events=events,
+    )
+    _write_task(task_path(repository, session_id), updated)
+    return updated
+
+
+def store_admission(
+    repository: Repository, *, session_id: str, admission: Admission
+) -> Task:
+    """Store an admitted or withheld result against the latest evidence."""
+
+    task = load_task(repository, session_id)
+    if task.evidence is None or task.evidence.fingerprint != admission.fingerprint:
+        raise NorthstarError("admission fingerprint does not match current evidence")
+    if task.admission == admission:
+        return task
+    events = task.events + (
+        {
+            "sequence": len(task.events) + 1,
+            "type": "admission_recorded",
+            "fingerprint": admission.fingerprint,
+            "status": admission.status,
+            "reasons": list(admission.reasons),
+            "source": admission.source,
+        },
+    )
+    updated = replace(
+        task,
+        version=TASK_VERSION,
+        phase=(
+            PHASE_ADMITTED
+            if admission.status == ADMISSION_ADMITTED
+            else PHASE_WITHHELD
+        ),
+        admission=admission,
+        review_requested_fingerprint=None,
+        events=events,
+    )
+    _write_task(task_path(repository, session_id), updated)
+    return updated
 
 
 def load_task(repository: Repository, session_id: str) -> Task:
@@ -296,8 +514,168 @@ def parse_intent(data: dict[str, Any], label: str) -> Intent:
     )
 
 
-def parse_task(data: dict[str, Any], path: Path) -> Task:
+def _parse_untracked_file(data: Any, label: str) -> UntrackedFileEvidence:
     expected = {
+        "path",
+        "kind",
+        "size_bytes",
+        "sha256",
+        "content",
+        "content_truncated",
+    }
+    if not isinstance(data, dict) or set(data) != expected:
+        raise NorthstarError(f"{label} is malformed")
+    if not isinstance(data["path"], str) or not data["path"]:
+        raise NorthstarError(f"{label}.path must be a non-empty string")
+    if data["kind"] not in {"file", "symlink", "other"}:
+        raise NorthstarError(f"{label}.kind is unsupported")
+    size_bytes = data["size_bytes"]
+    if isinstance(size_bytes, bool) or not isinstance(size_bytes, int) or size_bytes < 0:
+        raise NorthstarError(f"{label}.size_bytes must be a non-negative integer")
+    digest = data["sha256"]
+    if not isinstance(digest, str) or len(digest) != 64:
+        raise NorthstarError(f"{label}.sha256 must be a SHA-256 digest")
+    content = data["content"]
+    if content is not None and not isinstance(content, str):
+        raise NorthstarError(f"{label}.content must be a string or null")
+    if not isinstance(data["content_truncated"], bool):
+        raise NorthstarError(f"{label}.content_truncated must be a boolean")
+    return UntrackedFileEvidence(
+        path=data["path"],
+        kind=data["kind"],
+        size_bytes=size_bytes,
+        sha256=digest,
+        content=content,
+        content_truncated=data["content_truncated"],
+    )
+
+
+def _parse_check(data: Any, label: str) -> CheckEvidence:
+    expected = {
+        "command",
+        "timeout_seconds",
+        "started_at",
+        "ended_at",
+        "exit_code",
+        "stdout",
+        "stderr",
+        "output_truncated",
+        "state",
+    }
+    if not isinstance(data, dict) or set(data) != expected:
+        raise NorthstarError(f"{label} is malformed")
+    command = data["command"]
+    if (
+        not isinstance(command, list)
+        or not command
+        or any(not isinstance(part, str) or not part for part in command)
+    ):
+        raise NorthstarError(f"{label}.command is invalid")
+    timeout = data["timeout_seconds"]
+    if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout <= 0:
+        raise NorthstarError(f"{label}.timeout_seconds is invalid")
+    for field in ("started_at", "ended_at"):
+        if data[field] is not None and (
+            not isinstance(data[field], str) or not data[field]
+        ):
+            raise NorthstarError(f"{label}.{field} is invalid")
+    exit_code = data["exit_code"]
+    if exit_code is not None and (
+        isinstance(exit_code, bool) or not isinstance(exit_code, int)
+    ):
+        raise NorthstarError(f"{label}.exit_code is invalid")
+    for field in ("stdout", "stderr"):
+        if not isinstance(data[field], str):
+            raise NorthstarError(f"{label}.{field} must be a string")
+    if not isinstance(data["output_truncated"], bool):
+        raise NorthstarError(f"{label}.output_truncated must be a boolean")
+    state = data["state"]
+    if state not in CHECK_STATES:
+        raise NorthstarError(f"{label}.state is unsupported")
+    return CheckEvidence(
+        command=tuple(command),
+        timeout_seconds=timeout,
+        started_at=data["started_at"],
+        ended_at=data["ended_at"],
+        exit_code=exit_code,
+        stdout=data["stdout"],
+        stderr=data["stderr"],
+        output_truncated=data["output_truncated"],
+        state=state,
+    )
+
+
+def _parse_evidence(data: Any, label: str) -> Evidence:
+    expected = {
+        "fingerprint",
+        "collected_at",
+        "proposed_final_message",
+        "tracked_diff",
+        "tracked_diff_truncated",
+        "untracked_files",
+        "checks",
+    }
+    if not isinstance(data, dict) or set(data) != expected:
+        raise NorthstarError(f"{label} is malformed")
+    for field in ("fingerprint", "collected_at"):
+        if not isinstance(data[field], str) or not data[field]:
+            raise NorthstarError(f"{label}.{field} must be a non-empty string")
+    for field in ("proposed_final_message", "tracked_diff"):
+        if not isinstance(data[field], str):
+            raise NorthstarError(f"{label}.{field} must be a string")
+    if not isinstance(data["tracked_diff_truncated"], bool):
+        raise NorthstarError(f"{label}.tracked_diff_truncated must be a boolean")
+    raw_files = data["untracked_files"]
+    raw_checks = data["checks"]
+    if not isinstance(raw_files, list) or not isinstance(raw_checks, list):
+        raise NorthstarError(f"{label} file and check collections must be arrays")
+    return Evidence(
+        fingerprint=data["fingerprint"],
+        collected_at=data["collected_at"],
+        proposed_final_message=data["proposed_final_message"],
+        tracked_diff=data["tracked_diff"],
+        tracked_diff_truncated=data["tracked_diff_truncated"],
+        untracked_files=tuple(
+            _parse_untracked_file(item, f"{label}.untracked_files[{index}]")
+            for index, item in enumerate(raw_files)
+        ),
+        checks=tuple(
+            _parse_check(item, f"{label}.checks[{index}]")
+            for index, item in enumerate(raw_checks)
+        ),
+    )
+
+
+def _parse_admission(data: Any, label: str) -> Admission:
+    expected = {"fingerprint", "status", "reasons", "recorded_at", "source"}
+    if not isinstance(data, dict) or set(data) != expected:
+        raise NorthstarError(f"{label} is malformed")
+    if not isinstance(data["fingerprint"], str) or not data["fingerprint"]:
+        raise NorthstarError(f"{label}.fingerprint must be a non-empty string")
+    if data["status"] not in ADMISSION_STATES:
+        raise NorthstarError(f"{label}.status is unsupported")
+    reasons = data["reasons"]
+    if (
+        not isinstance(reasons, list)
+        or not reasons
+        or any(not isinstance(reason, str) or not reason.strip() for reason in reasons)
+    ):
+        raise NorthstarError(f"{label}.reasons must contain concise reasons")
+    if not isinstance(data["recorded_at"], str) or not data["recorded_at"]:
+        raise NorthstarError(f"{label}.recorded_at must be a non-empty string")
+    if data["source"] not in {"agent", "deterministic", "protocol"}:
+        raise NorthstarError(f"{label}.source is unsupported")
+    return Admission(
+        fingerprint=data["fingerprint"],
+        status=data["status"],
+        reasons=tuple(reasons),
+        recorded_at=data["recorded_at"],
+        source=data["source"],
+    )
+
+
+def parse_task(data: dict[str, Any], path: Path) -> Task:
+    base_fields = {
         "version",
         "session_id",
         "starting_commit",
@@ -309,6 +687,19 @@ def parse_task(data: dict[str, Any], path: Path) -> Task:
         "phase",
         "events",
     }
+    version = data.get("version")
+    if isinstance(version, bool) or version not in {1, TASK_VERSION}:
+        raise NorthstarError(
+            f"unsupported Northstar task version {version!r} in {path}; "
+            f"this build supports versions 1 and {TASK_VERSION}"
+        )
+    expected = base_fields
+    if version == TASK_VERSION:
+        expected = base_fields | {
+            "evidence",
+            "admission",
+            "review_requested_fingerprint",
+        }
     fields = set(data)
     if fields != expected:
         unknown = sorted(fields - expected)
@@ -320,12 +711,6 @@ def parse_task(data: dict[str, Any], path: Path) -> Task:
             details.append("unsupported: " + ", ".join(unknown))
         raise NorthstarError(f"malformed task state {path} ({'; '.join(details)})")
 
-    version = data["version"]
-    if isinstance(version, bool) or version != TASK_VERSION:
-        raise NorthstarError(
-            f"unsupported Northstar task version {version!r} in {path}; "
-            f"this build supports version {TASK_VERSION}"
-        )
     session_id = data["session_id"]
     _validate_identifier(session_id, f"{path} session_id")
     starting_commit = data["starting_commit"]
@@ -373,11 +758,57 @@ def parse_task(data: dict[str, Any], path: Path) -> Task:
     if (intent is None) != (intent_message_count == 0):
         raise NorthstarError(f"{path} intent and intent_message_count disagree")
 
-    expected_phase = (
-        PHASE_EXECUTING
-        if intent is not None and intent_message_count == len(messages)
-        else PHASE_AWAITING_INTENT
-    )
+    evidence: Evidence | None = None
+    admission: Admission | None = None
+    review_requested_fingerprint: str | None = None
+    if version == TASK_VERSION:
+        raw_evidence = data["evidence"]
+        evidence = (
+            None
+            if raw_evidence is None
+            else _parse_evidence(raw_evidence, f"{path} evidence")
+        )
+        raw_admission = data["admission"]
+        admission = (
+            None
+            if raw_admission is None
+            else _parse_admission(raw_admission, f"{path} admission")
+        )
+        review_requested_fingerprint = data["review_requested_fingerprint"]
+        if review_requested_fingerprint is not None and (
+            not isinstance(review_requested_fingerprint, str)
+            or not review_requested_fingerprint
+        ):
+            raise NorthstarError(
+                f"{path} review_requested_fingerprint must be null or non-empty"
+            )
+        if evidence is None and (
+            admission is not None or review_requested_fingerprint is not None
+        ):
+            raise NorthstarError(f"{path} has admission state without evidence")
+        if evidence is not None:
+            if admission is not None and admission.fingerprint != evidence.fingerprint:
+                raise NorthstarError(f"{path} admission does not match its evidence")
+            if (
+                review_requested_fingerprint is not None
+                and review_requested_fingerprint != evidence.fingerprint
+            ):
+                raise NorthstarError(
+                    f"{path} review request does not match its evidence"
+                )
+
+    if intent is None or intent_message_count != len(messages):
+        expected_phase = PHASE_AWAITING_INTENT
+    elif admission is not None:
+        expected_phase = (
+            PHASE_ADMITTED
+            if admission.status == ADMISSION_ADMITTED
+            else PHASE_WITHHELD
+        )
+    elif review_requested_fingerprint is not None:
+        expected_phase = PHASE_AWAITING_ADMISSION
+    else:
+        expected_phase = PHASE_EXECUTING
     phase = data["phase"]
     if phase != expected_phase:
         raise NorthstarError(
@@ -417,6 +848,53 @@ def parse_task(data: dict[str, Any], path: Path) -> Task:
         ):
             raise NorthstarError(f"{path} current intent does not match its history")
 
+    if evidence is not None:
+        evidence_events = [
+            event for event in events if event["type"] == "evidence_collected"
+        ]
+        if not evidence_events:
+            raise NorthstarError(f"{path} is missing its evidence history")
+        latest_evidence = evidence_events[-1]
+        if (
+            latest_evidence["fingerprint"] != evidence.fingerprint
+            or latest_evidence["check_states"]
+            != [check.state for check in evidence.checks]
+        ):
+            raise NorthstarError(f"{path} current evidence does not match its history")
+        evidence_sequence = latest_evidence["sequence"]
+        if admission is not None:
+            admission_events = [
+                event
+                for event in events
+                if event["type"] == "admission_recorded"
+                and event["sequence"] > evidence_sequence
+            ]
+            if not admission_events:
+                raise NorthstarError(f"{path} is missing its admission history")
+            latest_admission = admission_events[-1]
+            if (
+                latest_admission["fingerprint"] != admission.fingerprint
+                or latest_admission["status"] != admission.status
+                or latest_admission["reasons"] != list(admission.reasons)
+                or latest_admission["source"] != admission.source
+            ):
+                raise NorthstarError(
+                    f"{path} current admission does not match its history"
+                )
+        elif review_requested_fingerprint is not None:
+            review_events = [
+                event
+                for event in events
+                if event["type"] == "admission_review_requested"
+                and event["sequence"] > evidence_sequence
+            ]
+            if (
+                not review_events
+                or review_events[-1]["fingerprint"]
+                != review_requested_fingerprint
+            ):
+                raise NorthstarError(f"{path} is missing its review request history")
+
     return Task(
         version=version,
         session_id=session_id,
@@ -427,6 +905,9 @@ def parse_task(data: dict[str, Any], path: Path) -> Task:
         intent=intent,
         intent_message_count=intent_message_count,
         phase=phase,
+        evidence=evidence,
+        admission=admission,
+        review_requested_fingerprint=review_requested_fingerprint,
         events=events,
     )
 
@@ -456,6 +937,44 @@ def _parse_events(raw_events: Any, path: Path) -> tuple[dict[str, Any], ...]:
                     f"{path} has an invalid intent event message_count"
                 )
             parse_intent(event["intent"], f"{path} intent event")
+        elif event_type == "evidence_collected":
+            expected = {"sequence", "type", "fingerprint", "check_states"}
+            if set(event) != expected:
+                raise NorthstarError(f"{path} has a malformed evidence event")
+            if not isinstance(event["fingerprint"], str) or not event["fingerprint"]:
+                raise NorthstarError(f"{path} has an invalid evidence fingerprint")
+            states = event["check_states"]
+            if not isinstance(states, list) or any(
+                state not in CHECK_STATES for state in states
+            ):
+                raise NorthstarError(f"{path} has invalid evidence check states")
+        elif event_type == "admission_review_requested":
+            expected = {"sequence", "type", "fingerprint"}
+            if set(event) != expected:
+                raise NorthstarError(f"{path} has a malformed review request event")
+            if not isinstance(event["fingerprint"], str) or not event["fingerprint"]:
+                raise NorthstarError(f"{path} has an invalid review fingerprint")
+        elif event_type == "admission_recorded":
+            expected = {
+                "sequence",
+                "type",
+                "fingerprint",
+                "status",
+                "reasons",
+                "source",
+            }
+            if set(event) != expected:
+                raise NorthstarError(f"{path} has a malformed admission event")
+            _parse_admission(
+                {
+                    "fingerprint": event["fingerprint"],
+                    "status": event["status"],
+                    "reasons": event["reasons"],
+                    "recorded_at": "event-history",
+                    "source": event["source"],
+                },
+                f"{path} admission event",
+            )
         else:
             raise NorthstarError(f"{path} contains unsupported event {event_type!r}")
         events.append(event)

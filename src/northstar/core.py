@@ -51,10 +51,24 @@ NORTHSTAR_HOOK_GROUPS: dict[str, dict[str, Any]] = {
             {
                 "type": "command",
                 "command": "northstar hook Stop",
-                "timeout": 30,
+                "timeout": 600,
             }
         ]
     },
+}
+
+LEGACY_NORTHSTAR_HOOK_GROUPS: dict[str, tuple[dict[str, Any], ...]] = {
+    "Stop": (
+        {
+            "hooks": [
+                {
+                    "type": "command",
+                    "command": "northstar hook Stop",
+                    "timeout": 30,
+                }
+            ]
+        },
+    )
 }
 
 NORTHSTAR_HOOK_COMMANDS = frozenset(
@@ -437,8 +451,10 @@ def _prepare_hooks(path: Path) -> bytes | None:
     else:
         raise NorthstarError(f"{path} must contain a `hooks` object")
 
-    _assert_no_hook_collisions(hooks, path)
     changed = not path.exists()
+    if _upgrade_known_hooks(hooks):
+        changed = True
+    _assert_no_hook_collisions(hooks, path)
     for event, desired_group in NORTHSTAR_HOOK_GROUPS.items():
         raw_groups = hooks.get(event)
         if raw_groups is None:
@@ -451,6 +467,26 @@ def _prepare_hooks(path: Path) -> bytes | None:
             changed = True
 
     return _json_bytes(data) if changed else None
+
+
+def _upgrade_known_hooks(hooks: dict[str, Any]) -> bool:
+    """Upgrade exact prior Northstar-owned hook groups without touching user hooks."""
+
+    changed = False
+    for event, legacy_groups in LEGACY_NORTHSTAR_HOOK_GROUPS.items():
+        raw_groups = hooks.get(event)
+        if not isinstance(raw_groups, list):
+            continue
+        desired = NORTHSTAR_HOOK_GROUPS[event]
+        for index, group in enumerate(raw_groups):
+            if group in legacy_groups:
+                if desired in raw_groups:
+                    raw_groups.pop(index)
+                else:
+                    raw_groups[index] = desired
+                changed = True
+                break
+    return changed
 
 
 def _assert_no_hook_collisions(hooks: dict[str, Any], path: Path) -> None:

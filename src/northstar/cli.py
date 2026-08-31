@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Sequence
 
 from northstar import __version__
+from northstar.admission import record_agent_admission, snapshot_repository
 from northstar.core import (
     NORTHSTAR_HOOK_GROUPS,
     NorthstarError,
@@ -17,7 +18,17 @@ from northstar.core import (
     status,
 )
 from northstar.hooks import handle_hook, hook_failure
-from northstar.tasks import load_active_task, record_intent
+from northstar.tasks import (
+    ADMISSION_ADMITTED,
+    CHECK_NOT_VERIFIED,
+    PHASE_ADMITTED,
+    PHASE_AWAITING_ADMISSION,
+    PHASE_AWAITING_INTENT,
+    PHASE_EXECUTING,
+    PHASE_WITHHELD,
+    load_active_task,
+    record_intent,
+)
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -39,6 +50,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     intent_parser.add_argument("--session-id", required=True)
 
+    admission_parser = subparsers.add_parser(
+        "admission", help="record the current completion admission"
+    )
+    admission_subparsers = admission_parser.add_subparsers(
+        dest="admission_command", required=True
+    )
+    record_parser = admission_subparsers.add_parser(
+        "record", help="record an admitted or withheld result from JSON on stdin"
+    )
+    record_parser.add_argument("--session-id", required=True)
+
     hook_parser = subparsers.add_parser(
         "hook", help="run an internal Codex lifecycle hook"
     )
@@ -56,6 +78,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _status()
         if arguments.command == "task" and arguments.task_command == "intent":
             return _task_intent(arguments.session_id)
+        if (
+            arguments.command == "admission"
+            and arguments.admission_command == "record"
+        ):
+            return _admission_record(arguments.session_id)
         if arguments.command == "hook":
             return _hook(arguments.event)
     except NorthstarError as error:
@@ -99,7 +126,25 @@ def _status() -> int:
     else:
         print("Task: active")
         print(f"Session: {task.session_id}")
-        print(f"Phase: {task.phase}")
+        current = snapshot_repository(repository, task.starting_commit)
+        admission_current = (
+            task.admission is not None
+            and task.admission.fingerprint == current.fingerprint
+        )
+        review_current = task.review_requested_fingerprint == current.fingerprint
+        if not task.intent_is_current:
+            effective_phase = PHASE_AWAITING_INTENT
+        elif admission_current and task.admission is not None:
+            effective_phase = (
+                PHASE_ADMITTED
+                if task.admission.status == ADMISSION_ADMITTED
+                else PHASE_WITHHELD
+            )
+        elif review_current:
+            effective_phase = PHASE_AWAITING_ADMISSION
+        else:
+            effective_phase = PHASE_EXECUTING
+        print(f"Phase: {effective_phase}")
         print(
             "Original prompt: "
             + json.dumps(task.original_prompt, ensure_ascii=False)
@@ -111,6 +156,32 @@ def _status() -> int:
             print("Intent:")
             for field, value in task.intent.to_dict().items():
                 print(f"  {field}: {json.dumps(value, ensure_ascii=False)}")
+        print(f"Repository fingerprint: {current.fingerprint}")
+        if (
+            admission_current
+            and task.admission is not None
+            and task.admission.status == ADMISSION_ADMITTED
+        ):
+            print("Admission: admitted")
+        elif admission_current and task.admission is not None:
+            print("Admission: withheld")
+        elif task.admission is not None:
+            print(
+                "Admission: not admitted "
+                f"(stale {task.admission.status} for {task.admission.fingerprint})"
+            )
+        else:
+            print("Admission: not recorded")
+        if task.admission is not None:
+            print("Admission reasons:")
+            for reason in task.admission.reasons:
+                print(f"  {reason}")
+        if task.evidence is not None and task.evidence.checks:
+            evidence_current = task.evidence.fingerprint == current.fingerprint
+            print("Check evidence:")
+            for check in task.evidence.checks:
+                state = check.state if evidence_current else CHECK_NOT_VERIFIED
+                print(f"  {' '.join(check.command)}: {state}")
     checks = format_checks(config)
     if checks:
         print("Verification checks:")
@@ -134,6 +205,27 @@ def _task_intent(session_id: str) -> int:
     )
     action = "Recorded" if changed else "Intent already current for"
     print(f"{action} Northstar task {task.session_id}.")
+    return 0
+
+
+def _admission_record(session_id: str) -> int:
+    try:
+        data = json.load(sys.stdin)
+    except (UnicodeError, json.JSONDecodeError) as error:
+        raise NorthstarError(f"admission input is not valid JSON: {error}") from error
+    if not isinstance(data, dict):
+        raise NorthstarError("admission input must be a JSON object")
+    repository, _ = status(Path.cwd())
+    task = record_agent_admission(
+        repository, session_id=session_id, data=data
+    )
+    admission = task.admission
+    if admission is None:
+        raise NorthstarError("admission result was not persisted")
+    print(
+        f"Recorded {admission.status} admission for fingerprint "
+        f"{admission.fingerprint}."
+    )
     return 0
 
 

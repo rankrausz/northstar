@@ -1,0 +1,296 @@
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from northstar.admission import (
+    collect_evidence,
+    record_agent_admission,
+    run_check,
+    snapshot_repository,
+)
+from northstar.core import Check, Config, CONFIG_RELATIVE_PATH, initialize, status
+from northstar.hooks import handle_hook
+from northstar.tasks import (
+    ADMISSION_ADMITTED,
+    ADMISSION_WITHHELD,
+    CHECK_AMBIGUOUS,
+    CHECK_CONFIRMED_FAILURE,
+    CHECK_CONFIRMED_SUCCESS,
+    CHECK_NOT_VERIFIED,
+    load_task,
+    record_intent,
+)
+
+
+class AdmissionTestCase(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.git("init", "--quiet")
+        self.git("config", "user.email", "northstar@example.test")
+        self.git("config", "user.name", "Northstar Tests")
+        (self.root / "README.md").write_text("fixture\n", encoding="utf-8")
+        self.git("add", "README.md")
+        self.git("commit", "--quiet", "-m", "Initial commit")
+        with mock.patch("northstar.core._verify_codex"):
+            initialize(self.root)
+        self.git("add", ".codex/hooks.json", ".northstar/config.json")
+        self.git("commit", "--quiet", "-m", "Initialize Northstar")
+        self.repository, self.config = status(self.root)
+
+    def git(self, *arguments: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            ["git", *arguments],
+            cwd=self.root,
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=True,
+        )
+
+    def payload(self, event: str, **fields: object) -> bytes:
+        data: dict[str, object] = {
+            "session_id": "session-1",
+            "cwd": str(self.root),
+            "hook_event_name": event,
+        }
+        data.update(fields)
+        return json.dumps(data).encode("utf-8")
+
+    def start_task(self) -> None:
+        handle_hook(
+            "UserPromptSubmit",
+            self.payload(
+                "UserPromptSubmit",
+                turn_id="turn-1",
+                prompt="Implement weekly recurring bookings",
+            ),
+        )
+        record_intent(
+            self.repository,
+            session_id="session-1",
+            data={
+                "goal": "Implement weekly recurring bookings",
+                "explicit_constraints": ["Preserve cancellation behavior"],
+                "explicit_non_goals": ["Monthly recurrence"],
+                "unresolved_product_uncertainty": [],
+            },
+        )
+
+    def stop(self, *, active: bool, message: str = "Done") -> dict[str, object]:
+        return handle_hook(
+            "Stop",
+            self.payload(
+                "Stop",
+                turn_id="turn-1",
+                stop_hook_active=active,
+                last_assistant_message=message,
+            ),
+        )
+
+    def set_checks(self, checks: list[dict[str, object]]) -> None:
+        (self.root / CONFIG_RELATIVE_PATH).write_text(
+            json.dumps({"version": 1, "checks": checks}), encoding="utf-8"
+        )
+        self.git("add", str(CONFIG_RELATIVE_PATH))
+        self.git("commit", "--quiet", "-m", "Configure checks")
+        self.repository, self.config = status(self.root)
+
+
+class SnapshotAndCheckTests(AdmissionTestCase):
+    def test_fingerprint_covers_tracked_and_untracked_content(self) -> None:
+        starting_commit = self.git("rev-parse", "HEAD").stdout.strip()
+        initial = snapshot_repository(self.repository, starting_commit)
+
+        (self.root / "README.md").write_text("changed\n", encoding="utf-8")
+        tracked = snapshot_repository(self.repository, starting_commit)
+        (self.root / "new.txt").write_text("untracked\n", encoding="utf-8")
+        untracked = snapshot_repository(self.repository, starting_commit)
+
+        self.assertNotEqual(initial.fingerprint, tracked.fingerprint)
+        self.assertNotEqual(tracked.fingerprint, untracked.fingerprint)
+        self.assertIn("README.md", tracked.tracked_diff)
+        self.assertEqual(untracked.untracked_files[0].path, "new.txt")
+        self.assertEqual(untracked.untracked_files[0].content, "untracked\n")
+
+    def test_check_outcomes_distinguish_success_failure_timeout_and_missing(self) -> None:
+        success = run_check(
+            self.repository, Check((sys.executable, "-c", "print('ok')"), 5)
+        )
+        failure = run_check(
+            self.repository,
+            Check((sys.executable, "-c", "raise SystemExit(7)"), 5),
+        )
+        timeout = run_check(
+            self.repository,
+            Check((sys.executable, "-c", "import time; time.sleep(2)"), 1),
+        )
+        missing = run_check(
+            self.repository, Check(("definitely-not-a-real-command",), 5)
+        )
+
+        self.assertEqual(success.state, CHECK_CONFIRMED_SUCCESS)
+        self.assertEqual(success.exit_code, 0)
+        self.assertEqual(failure.state, CHECK_CONFIRMED_FAILURE)
+        self.assertEqual(failure.exit_code, 7)
+        self.assertEqual(timeout.state, CHECK_AMBIGUOUS)
+        self.assertIn("timed out", timeout.stderr)
+        self.assertEqual(missing.state, CHECK_AMBIGUOUS)
+        self.assertIn("could not launch", missing.stderr)
+
+    def test_check_that_changes_files_is_not_verified_for_final_fingerprint(self) -> None:
+        self.start_task()
+        task = load_task(self.repository, "session-1")
+        config = Config(
+            version=1,
+            checks=(
+                Check(
+                    (
+                        sys.executable,
+                        "-c",
+                        "from pathlib import Path; Path('generated.txt').write_text('x')",
+                    ),
+                    5,
+                ),
+            ),
+        )
+
+        _, evidence = collect_evidence(
+            self.repository, config, task, proposed_final_message="Done"
+        )
+
+        self.assertEqual(evidence.checks[0].state, CHECK_NOT_VERIFIED)
+        self.assertIn("repository changed", evidence.checks[0].stderr)
+
+
+class StopAdmissionTests(AdmissionTestCase):
+    def test_stop_continues_until_current_fingerprint_is_admitted(self) -> None:
+        self.start_task()
+        (self.root / "feature.txt").write_text("weekly\n", encoding="utf-8")
+
+        review = self.stop(active=False)
+
+        self.assertEqual(review["decision"], "block")
+        self.assertIn("northstar_admission_packet", review["reason"])
+        task = load_task(self.repository, "session-1")
+        assert task.evidence is not None
+        record_agent_admission(
+            self.repository,
+            session_id="session-1",
+            data={
+                "fingerprint": task.evidence.fingerprint,
+                "status": ADMISSION_ADMITTED,
+                "reasons": ["Goal and constraints are satisfied with focused scope"],
+            },
+        )
+
+        self.assertEqual(self.stop(active=True), {})
+
+    def test_withheld_constraint_violation_is_repaired_and_reviewed_again(self) -> None:
+        self.start_task()
+        feature = self.root / "feature.txt"
+        feature.write_text("monthly recurrence\n", encoding="utf-8")
+        self.stop(active=False)
+        first = load_task(self.repository, "session-1")
+        assert first.evidence is not None
+        first_fingerprint = first.evidence.fingerprint
+        record_agent_admission(
+            self.repository,
+            session_id="session-1",
+            data={
+                "fingerprint": first_fingerprint,
+                "status": ADMISSION_WITHHELD,
+                "reasons": ["Monthly recurrence violates an explicit non-goal"],
+            },
+        )
+
+        feature.write_text("weekly recurrence\n", encoding="utf-8")
+        second_review = self.stop(active=True)
+        self.assertEqual(second_review["decision"], "block")
+        second = load_task(self.repository, "session-1")
+        assert second.evidence is not None
+        self.assertNotEqual(second.evidence.fingerprint, first_fingerprint)
+        record_agent_admission(
+            self.repository,
+            session_id="session-1",
+            data={
+                "fingerprint": second.evidence.fingerprint,
+                "status": ADMISSION_ADMITTED,
+                "reasons": ["The repair now satisfies the weekly-only constraint"],
+            },
+        )
+
+        self.assertEqual(self.stop(active=True), {})
+        final = load_task(self.repository, "session-1")
+        self.assertEqual(final.admission.status, ADMISSION_ADMITTED)
+        self.assertEqual(len(final.user_messages), 1)
+
+    def test_edit_after_admission_makes_review_stale(self) -> None:
+        self.start_task()
+        (self.root / "feature.txt").write_text("weekly\n", encoding="utf-8")
+        self.stop(active=False)
+        task = load_task(self.repository, "session-1")
+        assert task.evidence is not None
+        admitted_fingerprint = task.evidence.fingerprint
+        record_agent_admission(
+            self.repository,
+            session_id="session-1",
+            data={
+                "fingerprint": admitted_fingerprint,
+                "status": ADMISSION_ADMITTED,
+                "reasons": ["Reviewed"],
+            },
+        )
+
+        (self.root / "feature.txt").write_text("weekly changed\n", encoding="utf-8")
+        response = self.stop(active=True)
+
+        self.assertEqual(response["decision"], "block")
+        current = load_task(self.repository, "session-1")
+        assert current.evidence is not None
+        self.assertNotEqual(current.evidence.fingerprint, admitted_fingerprint)
+        self.assertIsNone(current.admission)
+
+    def test_unanswered_review_stops_visibly_with_withheld_state(self) -> None:
+        self.start_task()
+        (self.root / "feature.txt").write_text("weekly\n", encoding="utf-8")
+        self.stop(active=False)
+
+        response = self.stop(active=True)
+
+        self.assertIn("systemMessage", response)
+        task = load_task(self.repository, "session-1")
+        self.assertEqual(task.admission.status, ADMISSION_WITHHELD)
+        self.assertEqual(task.admission.source, "protocol")
+
+    def test_failing_configured_check_is_withheld_before_semantic_review(self) -> None:
+        self.set_checks(
+            [
+                {
+                    "command": [sys.executable, "-c", "raise SystemExit(4)"],
+                    "timeout_seconds": 5,
+                }
+            ]
+        )
+        self.start_task()
+        (self.root / "feature.txt").write_text("weekly\n", encoding="utf-8")
+
+        response = self.stop(active=False)
+
+        self.assertEqual(response["decision"], "block")
+        self.assertIn(CHECK_CONFIRMED_FAILURE, response["reason"])
+        self.assertNotIn("northstar_admission_packet", response["reason"])
+        task = load_task(self.repository, "session-1")
+        self.assertEqual(task.admission.status, ADMISSION_WITHHELD)
+        self.assertEqual(task.admission.source, "deterministic")
+
+
+if __name__ == "__main__":
+    unittest.main()

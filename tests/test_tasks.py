@@ -204,6 +204,30 @@ class TaskStateTests(TaskTestCase):
 
         self.assertTrue(json.loads(path.read_text(encoding="utf-8"))["future_field"])
 
+    def test_slice_2_task_state_remains_readable_during_upgrade(self) -> None:
+        start_or_update_task(
+            self.repository,
+            session_id="session-1",
+            turn_id="turn-1",
+            prompt="Do work",
+        )
+        record_intent(
+            self.repository, session_id="session-1", data=self.intent()
+        )
+        path = task_path(self.repository, "session-1")
+        legacy = json.loads(path.read_text(encoding="utf-8"))
+        legacy["version"] = 1
+        legacy.pop("evidence")
+        legacy.pop("admission")
+        legacy.pop("review_requested_fingerprint")
+        path.write_text(json.dumps(legacy), encoding="utf-8")
+
+        task = load_task(self.repository, "session-1")
+
+        self.assertEqual(task.version, 1)
+        self.assertTrue(task.intent_is_current)
+        self.assertIsNone(task.evidence)
+
 
 if __name__ == "__main__":
     unittest.main()

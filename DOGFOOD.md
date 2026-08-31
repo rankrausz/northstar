@@ -51,3 +51,33 @@ Do not record hypothetical problems.
 **Why it matters:** The user had to reconstruct the roadmap before delegating again, creating avoidable planning and supervision work.
 
 **Northstar implication:** A handoff that requires a new task must name the exact next outcome and provide concise, ready-to-use task wording.
+
+### 2026-08-31 — State upgrade blocked its own migration edit
+
+**Task:** Implement V0 Slice 3 on top of the live Slice 2-managed task.
+
+**Observed behavior:** Updating the task schema version before adding the legacy-state parser made the active Slice 2 task record unreadable. The pre-edit hook then blocked the very patch that would have completed the migration path.
+
+**Why it matters:** A routine Northstar upgrade temporarily deadlocked managed development and required a recovery edit outside the normal hooked patch path.
+
+**Northstar implication:** State-format upgrades must land compatibility reads before activating a new write version, and upgrade tests must begin from the prior live task format.
+
+### 2026-08-31 — Admission caught a non-runnable configured check
+
+**Task:** Complete V0 Slice 3 through Northstar's first live evidence-backed admission.
+
+**Observed behavior:** The test suite passed when run manually with `PYTHONPATH=src`, but the initially configured admission command omitted that environment and failed to import the package. The Stop hook reported a confirmed failure and continued the task instead of allowing completion.
+
+**Why it matters:** A narrated successful test run did not prove that the repository's configured completion evidence actually worked from the hook environment.
+
+**Northstar implication:** Admission-time execution against the exact configured command catches evidence gaps that agent narration and differently invoked manual checks can miss.
+
+### 2026-08-31 — Completed handoff left the next task blocked
+
+**Task:** Finish V0 Slice 3 and provide the concrete next task.
+
+**Observed behavior:** Codex reported Slice 3 as complete and told the user to start Slice 4 while the Slice 3 changes were still uncommitted. Northstar correctly refused to start the next managed task because the working tree was dirty.
+
+**Why it matters:** The handoff shifted repository cleanup back to the user and recommended an action that could not succeed, adding exactly the supervision Northstar is intended to remove.
+
+**Northstar implication:** Before recommending a new managed task, Codex must verify that the repository satisfies Northstar's start conditions and finish the current repository handoff or clearly identify the remaining human-owned action.

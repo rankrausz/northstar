@@ -9,9 +9,13 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
+from northstar.admission import (
+    collect_evidence,
+    mark_review_requested,
+)
 from northstar.cli import main
-from northstar.core import CONFIG_RELATIVE_PATH, initialize, status
-from northstar.tasks import start_or_update_task
+from northstar.core import CONFIG_RELATIVE_PATH, Config, initialize, status
+from northstar.tasks import load_task, record_intent, start_or_update_task
 
 
 class CliTests(unittest.TestCase):
@@ -145,6 +149,72 @@ class CliTests(unittest.TestCase):
             'Original prompt: "Implement recurring bookings"', output.getvalue()
         )
         self.assertIn('goal: "Implement recurring bookings"', output.getvalue())
+
+    def test_admission_command_and_status_require_current_fingerprint(self) -> None:
+        with mock.patch("northstar.core._verify_codex"):
+            initialize(self.root)
+        self.git("add", ".codex/hooks.json", ".northstar/config.json")
+        self.git("commit", "--quiet", "-m", "Initialize Northstar")
+        repository, _ = status(self.root)
+        start_or_update_task(
+            repository,
+            session_id="session-1",
+            turn_id="turn-1",
+            prompt="Implement recurring bookings",
+        )
+        record_intent(
+            repository,
+            session_id="session-1",
+            data={
+                "goal": "Implement recurring bookings",
+                "explicit_constraints": [],
+                "explicit_non_goals": [],
+                "unresolved_product_uncertainty": [],
+            },
+        )
+        (self.root / "feature.txt").write_text("done\n", encoding="utf-8")
+        task = load_task(repository, "session-1")
+        task, evidence = collect_evidence(
+            repository, Config(version=1, checks=()), task, "Done"
+        )
+        mark_review_requested(repository, task)
+        admission = {
+            "fingerprint": evidence.fingerprint,
+            "status": "admitted",
+            "reasons": ["Reviewed current implementation and scope"],
+        }
+        output = io.StringIO()
+        with (
+            mock.patch("northstar.cli.Path.cwd", return_value=self.root),
+            mock.patch(
+                "northstar.cli.sys.stdin", io.StringIO(json.dumps(admission))
+            ),
+            redirect_stdout(output),
+        ):
+            exit_code = main(
+                ["admission", "record", "--session-id", "session-1"]
+            )
+
+        self.assertEqual(exit_code, 0)
+        self.assertIn("Recorded admitted admission", output.getvalue())
+
+        current_output = io.StringIO()
+        with (
+            mock.patch("northstar.cli.Path.cwd", return_value=self.root),
+            redirect_stdout(current_output),
+        ):
+            self.assertEqual(main(["status"]), 0)
+        self.assertIn("Admission: admitted", current_output.getvalue())
+
+        (self.root / "feature.txt").write_text("changed\n", encoding="utf-8")
+        stale_output = io.StringIO()
+        with (
+            mock.patch("northstar.cli.Path.cwd", return_value=self.root),
+            redirect_stdout(stale_output),
+        ):
+            self.assertEqual(main(["status"]), 0)
+        self.assertNotIn("\nAdmission: admitted\n", stale_output.getvalue())
+        self.assertIn("stale admitted", stale_output.getvalue())
 
 
 if __name__ == "__main__":

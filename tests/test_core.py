@@ -116,6 +116,23 @@ class InitializationTests(RepositoryTestCase):
                 snapshot,
             )
 
+    def test_initialization_upgrades_the_exact_slice_2_stop_hook(self) -> None:
+        root = self.make_repository()
+        self.initialize(root)
+        hooks_path = root / HOOKS_RELATIVE_PATH
+        hooks = json.loads(hooks_path.read_text(encoding="utf-8"))
+        stop_handler = hooks["hooks"]["Stop"][0]["hooks"][0]
+        stop_handler["timeout"] = 30
+        hooks_path.write_text(json.dumps(hooks), encoding="utf-8")
+
+        result = self.initialize(root)
+
+        self.assertIn(HOOKS_RELATIVE_PATH, result.changed_paths)
+        upgraded = json.loads(hooks_path.read_text(encoding="utf-8"))
+        stop_groups = upgraded["hooks"]["Stop"]
+        self.assertEqual(len(stop_groups), 1)
+        self.assertEqual(stop_groups[0]["hooks"][0]["timeout"], 600)
+
     def test_merges_existing_json_hooks_and_preserves_codex_config(self) -> None:
         root = self.make_repository()
         codex_directory = root / ".codex"

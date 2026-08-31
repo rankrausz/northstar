@@ -136,28 +136,19 @@ class HookTests(unittest.TestCase):
         self.assertEqual(group["matcher"], "Edit|Write")
         self.assertNotIn("Bash", group["matcher"])
 
-    def test_hook_failures_block_prompt_and_edit_but_stop_is_valid_json(
+    def test_hook_failures_block_prompt_edit_and_completion(
         self,
     ) -> None:
         prompt_failure = hook_failure("UserPromptSubmit", ValueError("broken state"))
         edit_failure = hook_failure("PreToolUse", ValueError("broken state"))
+        stop_failure = hook_failure("Stop", ValueError("broken state"))
 
         self.assertEqual(prompt_failure["decision"], "block")
         self.assertEqual(
             edit_failure["hookSpecificOutput"]["permissionDecision"], "deny"
         )
-        self.assertEqual(
-            handle_hook(
-                "Stop",
-                self.payload(
-                    "Stop",
-                    turn_id="turn-1",
-                    stop_hook_active=False,
-                    last_assistant_message="Done",
-                ),
-            ),
-            {},
-        )
+        self.assertEqual(stop_failure["decision"], "block")
+        self.assertIn("broken state", stop_failure["reason"])
 
 
 def initialize_repository(root: Path):

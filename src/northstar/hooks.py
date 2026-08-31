@@ -7,8 +7,21 @@ import shlex
 from pathlib import Path
 from typing import Any
 
-from northstar.core import NorthstarError, Repository, status
-from northstar.tasks import load_task, start_or_update_task
+from northstar.admission import (
+    collect_evidence,
+    deterministic_blockers,
+    mark_review_requested,
+    record_withheld,
+    render_admission_request,
+    snapshot_repository,
+)
+from northstar.core import Config, NorthstarError, Repository, status
+from northstar.tasks import (
+    ADMISSION_ADMITTED,
+    ADMISSION_WITHHELD,
+    load_task,
+    start_or_update_task,
+)
 
 
 def parse_hook_input(raw_input: bytes, expected_event: str) -> dict[str, Any]:
@@ -32,15 +45,14 @@ def parse_hook_input(raw_input: bytes, expected_event: str) -> dict[str, Any]:
 
 def handle_hook(event: str, raw_input: bytes) -> dict[str, Any]:
     data = parse_hook_input(raw_input, event)
-    repository, _ = status(Path(data["cwd"]))
+    repository, config = status(Path(data["cwd"]))
 
     if event == "UserPromptSubmit":
         return _handle_prompt(repository, data)
     if event == "PreToolUse":
         return _handle_pre_tool(repository, data)
     if event == "Stop":
-        # Slice 3 will turn this into the completion admission boundary.
-        return {}
+        return _handle_stop(repository, config, data)
     raise NorthstarError(f"unsupported Northstar hook event {event!r}")
 
 
@@ -56,7 +68,7 @@ def hook_failure(event: str, error: Exception) -> dict[str, Any]:
         }
     if event == "UserPromptSubmit":
         return {"decision": "block", "reason": reason}
-    return {"systemMessage": reason}
+    return {"decision": "block", "reason": reason, "systemMessage": reason}
 
 
 def _handle_prompt(
@@ -121,3 +133,83 @@ def _handle_pre_tool(
             ),
         }
     }
+
+
+def _handle_stop(
+    repository: Repository, config: Config, data: dict[str, Any]
+) -> dict[str, Any]:
+    stop_hook_active = data.get("stop_hook_active")
+    proposed_message = data.get("last_assistant_message")
+    if not isinstance(stop_hook_active, bool):
+        raise NorthstarError("hook field `stop_hook_active` must be a boolean")
+    if proposed_message is not None and not isinstance(proposed_message, str):
+        raise NorthstarError(
+            "hook field `last_assistant_message` must be a string or null"
+        )
+
+    task = load_task(repository, data["session_id"])
+    current = snapshot_repository(repository, task.starting_commit)
+    admission = task.admission
+    if (
+        admission is not None
+        and admission.status == ADMISSION_ADMITTED
+        and admission.fingerprint == current.fingerprint
+    ):
+        return {}
+
+    if (
+        stop_hook_active
+        and admission is not None
+        and admission.status == ADMISSION_WITHHELD
+        and admission.fingerprint == current.fingerprint
+    ):
+        return {
+            "systemMessage": (
+                "Northstar withheld completion for the current repository state: "
+                + "; ".join(admission.reasons)
+            )
+        }
+
+    if (
+        stop_hook_active
+        and admission is None
+        and task.review_requested_fingerprint == current.fingerprint
+    ):
+        reason = "the admission continuation ended without recording a review result"
+        record_withheld(
+            repository,
+            task=task,
+            fingerprint=current.fingerprint,
+            reasons=(reason,),
+            source="protocol",
+        )
+        return {"systemMessage": f"Northstar withheld completion: {reason}."}
+
+    task, evidence = collect_evidence(
+        repository,
+        config,
+        task,
+        proposed_final_message=proposed_message or "",
+    )
+    blockers = deterministic_blockers(task)
+    if blockers:
+        record_withheld(
+            repository,
+            task=task,
+            fingerprint=evidence.fingerprint,
+            reasons=blockers,
+            source="deterministic",
+        )
+        return {
+            "decision": "block",
+            "reason": (
+                "Northstar withheld completion because current deterministic evidence "
+                "is insufficient or failed:\n- "
+                + "\n- ".join(blockers)
+                + "\nRepair fixable problems without asking the user, then attempt "
+                "completion again."
+            ),
+        }
+
+    task = mark_review_requested(repository, task)
+    return {"decision": "block", "reason": render_admission_request(task)}
