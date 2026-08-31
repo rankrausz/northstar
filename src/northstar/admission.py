@@ -370,7 +370,10 @@ def render_admission_request(task: Task) -> str:
         "against only these V0 questions: goal and explicit constraints; explicit "
         "non-goals or unexpected scope; consistency with every resolved task-local "
         "decision and no unapproved human-owned decisions; sufficiency and success of "
-        "configured checks; and obvious local quality regressions.\n\n"
+        "configured checks; obvious local quality regressions; and whether the proposed "
+        "three-line completion handoff states the outcome plainly, summarizes the work "
+        "briefly, and recommends one concrete next step after the current task without "
+        "delegating checks, review, or committing back to the user.\n\n"
         "<northstar_admission_packet>\n"
         + json.dumps(packet, indent=2, ensure_ascii=False)
         + "\n</northstar_admission_packet>\n\n"

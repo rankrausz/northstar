@@ -34,6 +34,9 @@ from northstar.tasks import (
 )
 
 
+COMPLETION_HANDOFF_FIELDS = ("Outcome", "Summary", "Next step")
+
+
 def parse_hook_input(raw_input: bytes, expected_event: str) -> dict[str, Any]:
     try:
         data = json.loads(raw_input)
@@ -137,7 +140,15 @@ def _handle_prompt(
             "principle. Before asking, send one complete JSON Decision Packet to "
             f"`{decision_command}` with exactly "
             "`decision`, `why_it_matters`, `options`, `recommendation`, and "
-            "`why_this_belongs_to_human`, then present the rendered packet to the user."
+            "`why_this_belongs_to_human`, then present the rendered packet to the user. "
+            "On completion, keep the final response simple and concise with exactly "
+            "three labeled lines: `Outcome: ...`, `Summary: ...`, and "
+            "`Next step: ...`. State the result plainly, briefly summarize the work "
+            "done, and recommend one concrete next step. Before that handoff, perform "
+            "all available checks and reviews, commit the task changes, and leave the "
+            "working tree clean. Do not delegate checking, reviewing, or committing "
+            "back to the user; the recommended next step must come after the current "
+            "task is fully handed off."
         )
     elif task.pending_decision is not None and task.pending_decision.response is not None:
         context = (
@@ -249,15 +260,9 @@ def _handle_stop(
                 + render_decision_packet(pending_decision.packet)
             ),
         }
+
     current = snapshot_repository(repository, task.starting_commit)
     admission = task.admission
-    if (
-        admission is not None
-        and admission.status == ADMISSION_ADMITTED
-        and admission.fingerprint == current.fingerprint
-    ):
-        return {}
-
     if (
         stop_hook_active
         and admission is not None
@@ -285,6 +290,39 @@ def _handle_stop(
             source="protocol",
         )
         return {"systemMessage": f"Northstar withheld completion: {reason}."}
+
+    handoff_problem = _completion_handoff_problem(proposed_message)
+    if handoff_problem is not None:
+        return {
+            "decision": "block",
+            "reason": (
+                "Northstar withheld completion because the proposed final response "
+                f"does not satisfy the completion handoff contract: {handoff_problem}. "
+                "Respond simply and concisely with exactly three labeled lines: "
+                "`Outcome: ...`, `Summary: ...`, and `Next step: ...`. State the "
+                "result plainly, briefly summarize the work done, and recommend one "
+                "concrete next step."
+            ),
+        }
+
+    if not working_tree_is_clean(repository):
+        return {
+            "decision": "block",
+            "reason": (
+                "Northstar withheld completion because the working tree is dirty. "
+                "Perform the relevant checks and final review, commit the task changes, "
+                "and attempt completion again without asking the user to do that work."
+            ),
+        }
+
+    if (
+        admission is not None
+        and admission.status == ADMISSION_ADMITTED
+        and admission.fingerprint == current.fingerprint
+        and task.evidence is not None
+        and task.evidence.proposed_final_message == proposed_message
+    ):
+        return {}
 
     task, evidence = collect_evidence(
         repository,
@@ -314,3 +352,18 @@ def _handle_stop(
 
     task = mark_review_requested(repository, task)
     return {"decision": "block", "reason": render_admission_request(task)}
+
+
+def _completion_handoff_problem(message: str | None) -> str | None:
+    if message is None or not message.strip():
+        return "the response is empty"
+
+    lines = [line.strip() for line in message.splitlines() if line.strip()]
+    if len(lines) != len(COMPLETION_HANDOFF_FIELDS):
+        return "it must contain only the three required labeled lines"
+
+    for line, field in zip(lines, COMPLETION_HANDOFF_FIELDS, strict=True):
+        prefix = f"{field}:"
+        if not line.startswith(prefix) or not line[len(prefix) :].strip():
+            return f"it needs a non-empty `{prefix} ...` line in the required order"
+    return None

@@ -111,3 +111,13 @@ Do not record hypothetical problems.
 **Why it matters:** The implementation may be correct, but the user still had to inspect and reconstruct whether the task was actually ready to hand off, repeating an already observed supervision failure.
 
 **Northstar implication:** A completion handoff should lead with a compact operational state: implemented or not, verification result, admission state, worktree cleanliness, and the exact next action. If that action belongs to the user, say why; otherwise the agent should perform it.
+
+### 2026-08-31 — Completion contract delegated unfinished work to the user
+
+**Task:** Require a simple completion handoff that summarizes the outcome and recommends the next step.
+
+**Observed behavior:** The resulting handoff recommended that the user manually review and commit the changes, even though those checks and repository operations remained ordinary agent-owned work.
+
+**Why it matters:** The response satisfied the requested format while still shifting supervision and completion work back to the user.
+
+**Northstar implication:** Completion must require a clean committed repository state, and the recommended next step must follow the completed task rather than delegate checks, review, or committing that the agent can perform.

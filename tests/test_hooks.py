@@ -83,6 +83,14 @@ class HookTests(unittest.TestCase):
             ),
         }
 
+    @staticmethod
+    def completion_handoff() -> str:
+        return (
+            "Outcome: Implemented the requested feature.\n"
+            "Summary: Added the focused behavior and verified it.\n"
+            "Next step: Start the next planned task."
+        )
+
     def admit_clean_task(self) -> None:
         handle_hook(
             "UserPromptSubmit",
@@ -103,7 +111,7 @@ class HookTests(unittest.TestCase):
                 "Stop",
                 turn_id="turn-1",
                 stop_hook_active=False,
-                last_assistant_message="Done",
+                last_assistant_message=self.completion_handoff(),
             ),
         )
         self.assertEqual(response["decision"], "block")
@@ -138,6 +146,67 @@ class HookTests(unittest.TestCase):
             self.assertIn(field, context)
         self.assertIn("northstar decision open --session-id session-1", context)
         self.assertIn("why_this_belongs_to_human", context)
+        self.assertIn("Outcome: ...", context)
+        self.assertIn("Summary: ...", context)
+        self.assertIn("Next step: ...", context)
+        self.assertIn("commit the task changes", context)
+        self.assertIn("Do not delegate checking, reviewing, or committing", context)
+
+    def test_completion_handoff_is_required_before_admission(self) -> None:
+        handle_hook(
+            "UserPromptSubmit",
+            self.payload(
+                "UserPromptSubmit", turn_id="turn-1", prompt="Implement feature"
+            ),
+        )
+        repository = initialize_repository(self.root)
+        record_intent(repository, session_id="session-1", data=self.intent())
+        (self.root / "feature.txt").write_text("done\n", encoding="utf-8")
+
+        response = handle_hook(
+            "Stop",
+            self.payload(
+                "Stop",
+                turn_id="turn-1",
+                stop_hook_active=False,
+                last_assistant_message="Done",
+            ),
+        )
+
+        self.assertEqual(response["decision"], "block")
+        self.assertIn("completion handoff contract", response["reason"])
+        self.assertIn("Outcome: ...", response["reason"])
+        task = load_task(repository, "session-1")
+        self.assertIsNone(task.evidence)
+        self.assertIsNone(task.admission)
+
+    def test_completion_is_blocked_until_agent_commits_task_changes(self) -> None:
+        handle_hook(
+            "UserPromptSubmit",
+            self.payload(
+                "UserPromptSubmit", turn_id="turn-1", prompt="Implement feature"
+            ),
+        )
+        repository = initialize_repository(self.root)
+        record_intent(repository, session_id="session-1", data=self.intent())
+        (self.root / "feature.txt").write_text("done\n", encoding="utf-8")
+
+        response = handle_hook(
+            "Stop",
+            self.payload(
+                "Stop",
+                turn_id="turn-1",
+                stop_hook_active=False,
+                last_assistant_message=self.completion_handoff(),
+            ),
+        )
+
+        self.assertEqual(response["decision"], "block")
+        self.assertIn("working tree is dirty", response["reason"])
+        self.assertIn("without asking the user", response["reason"])
+        task = load_task(repository, "session-1")
+        self.assertIsNone(task.evidence)
+        self.assertIsNone(task.admission)
 
     def test_edit_is_denied_until_intent_is_current_then_allowed(self) -> None:
         handle_hook(

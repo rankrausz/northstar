@@ -57,6 +57,10 @@ class AdmissionTestCase(unittest.TestCase):
             check=True,
         )
 
+    def commit_all(self, message: str) -> None:
+        self.git("add", "--all")
+        self.git("commit", "--quiet", "-m", message)
+
     def payload(self, event: str, **fields: object) -> bytes:
         data: dict[str, object] = {
             "session_id": "session-1",
@@ -86,7 +90,16 @@ class AdmissionTestCase(unittest.TestCase):
             },
         )
 
-    def stop(self, *, active: bool, message: str = "Done") -> dict[str, object]:
+    def stop(
+        self,
+        *,
+        active: bool,
+        message: str = (
+            "Outcome: Implemented weekly recurring bookings.\n"
+            "Summary: Added the requested behavior and verified it.\n"
+            "Next step: Start the next planned task."
+        ),
+    ) -> dict[str, object]:
         return handle_hook(
             "Stop",
             self.payload(
@@ -176,6 +189,7 @@ class StopAdmissionTests(AdmissionTestCase):
     def test_stop_continues_until_current_fingerprint_is_admitted(self) -> None:
         self.start_task()
         (self.root / "feature.txt").write_text("weekly\n", encoding="utf-8")
+        self.commit_all("Implement weekly recurrence")
 
         review = self.stop(active=False)
 
@@ -195,10 +209,45 @@ class StopAdmissionTests(AdmissionTestCase):
 
         self.assertEqual(self.stop(active=True), {})
 
+    def test_changed_handoff_is_reviewed_again_after_admission(self) -> None:
+        self.start_task()
+        (self.root / "feature.txt").write_text("weekly\n", encoding="utf-8")
+        self.commit_all("Implement weekly recurrence")
+        first_message = (
+            "Outcome: Implemented weekly recurring bookings.\n"
+            "Summary: Added and verified the requested behavior.\n"
+            "Next step: Start the next planned task."
+        )
+        self.stop(active=False, message=first_message)
+        task = load_task(self.repository, "session-1")
+        assert task.evidence is not None
+        record_agent_admission(
+            self.repository,
+            session_id="session-1",
+            data={
+                "fingerprint": task.evidence.fingerprint,
+                "status": ADMISSION_ADMITTED,
+                "reasons": ["The implementation and handoff satisfy the task"],
+            },
+        )
+
+        changed_message = first_message.replace(
+            "Start the next planned task", "Deploy the completed change"
+        )
+        response = self.stop(active=True, message=changed_message)
+
+        self.assertEqual(response["decision"], "block")
+        self.assertIn("northstar_admission_packet", response["reason"])
+        refreshed = load_task(self.repository, "session-1")
+        assert refreshed.evidence is not None
+        self.assertEqual(refreshed.evidence.proposed_final_message, changed_message)
+        self.assertIsNone(refreshed.admission)
+
     def test_withheld_constraint_violation_is_repaired_and_reviewed_again(self) -> None:
         self.start_task()
         feature = self.root / "feature.txt"
         feature.write_text("monthly recurrence\n", encoding="utf-8")
+        self.commit_all("Implement incorrect recurrence")
         self.stop(active=False)
         first = load_task(self.repository, "session-1")
         assert first.evidence is not None
@@ -214,6 +263,7 @@ class StopAdmissionTests(AdmissionTestCase):
         )
 
         feature.write_text("weekly recurrence\n", encoding="utf-8")
+        self.commit_all("Repair recurrence behavior")
         second_review = self.stop(active=True)
         self.assertEqual(second_review["decision"], "block")
         second = load_task(self.repository, "session-1")
@@ -281,6 +331,7 @@ class StopAdmissionTests(AdmissionTestCase):
             "cancelling deletes this and every future occurrence\n",
             encoding="utf-8",
         )
+        self.commit_all("Implement cancellation behavior")
 
         review = self.stop(active=False)
 
@@ -290,6 +341,10 @@ class StopAdmissionTests(AdmissionTestCase):
             "Cancellation affects only the selected occurrence.", review["reason"]
         )
         self.assertIn("consistency with every resolved", review["reason"])
+        self.assertIn("three-line completion handoff", review["reason"])
+        self.assertIn(
+            "without delegating checks, review, or committing", review["reason"]
+        )
         task = load_task(self.repository, "session-1")
         assert task.evidence is not None
         record_agent_admission(
@@ -311,6 +366,7 @@ class StopAdmissionTests(AdmissionTestCase):
     def test_edit_after_admission_makes_review_stale(self) -> None:
         self.start_task()
         (self.root / "feature.txt").write_text("weekly\n", encoding="utf-8")
+        self.commit_all("Implement weekly recurrence")
         self.stop(active=False)
         task = load_task(self.repository, "session-1")
         assert task.evidence is not None
@@ -326,6 +382,7 @@ class StopAdmissionTests(AdmissionTestCase):
         )
 
         (self.root / "feature.txt").write_text("weekly changed\n", encoding="utf-8")
+        self.commit_all("Change weekly recurrence")
         response = self.stop(active=True)
 
         self.assertEqual(response["decision"], "block")
@@ -337,6 +394,7 @@ class StopAdmissionTests(AdmissionTestCase):
     def test_unanswered_review_stops_visibly_with_withheld_state(self) -> None:
         self.start_task()
         (self.root / "feature.txt").write_text("weekly\n", encoding="utf-8")
+        self.commit_all("Implement weekly recurrence")
         self.stop(active=False)
 
         response = self.stop(active=True)
@@ -357,6 +415,7 @@ class StopAdmissionTests(AdmissionTestCase):
         )
         self.start_task()
         (self.root / "feature.txt").write_text("weekly\n", encoding="utf-8")
+        self.commit_all("Implement weekly recurrence")
 
         response = self.stop(active=False)
 
