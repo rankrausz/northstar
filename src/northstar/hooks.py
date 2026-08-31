@@ -25,9 +25,8 @@ from northstar.core import (
 from northstar.tasks import (
     ADMISSION_ADMITTED,
     ADMISSION_WITHHELD,
-    archive_completed_task,
+    LIFECYCLE_LIGHTWEIGHT,
     decision_packet_is_visible,
-    load_active_task,
     load_task,
     render_decision_packet,
     start_or_update_task,
@@ -94,24 +93,7 @@ def _handle_prompt(
     if not isinstance(prompt, str):
         raise NorthstarError("hook field `prompt` must be a string")
 
-    existing = load_active_task(repository)
-    if existing is not None and existing.session_id != data["session_id"]:
-        admission = existing.admission
-        if admission is not None and admission.status == ADMISSION_ADMITTED:
-            if not working_tree_is_clean(repository):
-                raise NorthstarError(
-                    "the previous task is admitted, but the working tree is dirty; "
-                    "finish its repository handoff before starting another task"
-                )
-            current = snapshot_repository(repository, existing.starting_commit)
-            if admission.fingerprint != current.fingerprint:
-                raise NorthstarError(
-                    "the previous task's admission is stale for the current "
-                    "repository; review it again before starting another task"
-                )
-            archive_completed_task(repository, session_id=existing.session_id)
-
-    task, created = start_or_update_task(
+    task, _created = start_or_update_task(
         repository,
         session_id=data["session_id"],
         turn_id=turn_id,
@@ -124,15 +106,20 @@ def _handle_prompt(
     resolution_command = (
         "northstar decision resolve --session-id " + shlex.quote(task.session_id)
     )
-    if created:
+    if task.lifecycle == LIFECYCLE_LIGHTWEIGHT:
         context = (
-            "Northstar is managing this task. Preserve the original user prompt as "
-            "authoritative. Investigate freely, but before any file edit send one JSON "
+            "Northstar retained this as a lightweight session. Read-only responses may "
+            "finish normally without completion admission and this session does not "
+            "occupy the implementation-task slot. Preserve the original user prompt as "
+            "authoritative and investigate freely. If the request requires file edits "
+            "or an implementation completion claim, first send one JSON "
             f"object to `{command}` on stdin with exactly: `goal` (string), "
             "`explicit_constraints` (array), `explicit_non_goals` (array), and "
             "`unresolved_product_uncertainty` (array). Keep the projection sparse: do "
             "not promote inferred preferences or implementation choices into explicit "
-            "requirements. Resolve ordinary engineering choices autonomously. Pause "
+            "requirements. Recording intent atomically promotes this session to the "
+            "single managed implementation task and enforces a clean baseline. Resolve "
+            "ordinary engineering choices autonomously. Pause "
             "only for a consequential choice that remains human-owned after repository "
             "evidence and ordinary judgment are exhausted: user-visible behavior, "
             "security or privacy, durable data semantics, a public interface, meaningful "
@@ -211,7 +198,8 @@ def _handle_pre_tool(
             "permissionDecision": "deny",
             "permissionDecisionReason": (
                 "Northstar blocked this file edit because the sparse intent is missing "
-                "or does not include the latest user message. Record it with "
+                "or does not include the latest user message. Record it (promoting a "
+                "lightweight session when needed) with "
                 f"`{command}` using exactly the four V0 intent fields, then retry "
                 "the edit."
             ),
@@ -232,6 +220,8 @@ def _handle_stop(
         )
 
     task = load_task(repository, data["session_id"])
+    if task.lifecycle == LIFECYCLE_LIGHTWEIGHT:
+        return {}
     pending_decision = task.pending_decision
     if pending_decision is not None:
         if pending_decision.response is not None:

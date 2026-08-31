@@ -13,8 +13,10 @@ from northstar.hooks import handle_hook, hook_failure
 from northstar.tasks import (
     ADMISSION_ADMITTED,
     COMPLETED_TASKS_RELATIVE_PATH,
+    LIFECYCLE_LIGHTWEIGHT,
     NorthstarError,
     load_active_task,
+    load_lightweight_tasks,
     load_task,
     open_decision,
     record_intent,
@@ -140,7 +142,10 @@ class HookTests(unittest.TestCase):
         task = load_task(initialize_repository(self.root), "session-1")
         self.assertEqual(task.original_prompt, "Implement recurring bookings")
         context = output["hookSpecificOutput"]["additionalContext"]
-        self.assertIn("before any file edit", context)
+        self.assertIn("lightweight session", context)
+        self.assertIn("without completion admission", context)
+        self.assertIn("does not occupy the implementation-task slot", context)
+        self.assertIn("atomically promotes this session", context)
         self.assertIn("northstar task intent --session-id session-1", context)
         for field in self.intent():
             self.assertIn(field, context)
@@ -270,6 +275,47 @@ class HookTests(unittest.TestCase):
 
         self.assertEqual(group["matcher"], "Edit|Write")
         self.assertNotIn("Bash", group["matcher"])
+
+    def test_read_only_session_bypasses_admission_and_does_not_take_active_slot(
+        self,
+    ) -> None:
+        handle_hook(
+            "UserPromptSubmit",
+            self.payload(
+                "UserPromptSubmit", turn_id="turn-1", prompt="Implement feature"
+            ),
+        )
+        repository = initialize_repository(self.root)
+        record_intent(repository, session_id="session-1", data=self.intent())
+
+        handle_hook(
+            "UserPromptSubmit",
+            self.payload(
+                "UserPromptSubmit",
+                session_id="session-2",
+                turn_id="turn-2",
+                prompt="What should we do next?",
+            ),
+        )
+
+        active = load_active_task(repository)
+        assert active is not None
+        self.assertEqual(active.session_id, "session-1")
+        lightweight = load_task(repository, "session-2")
+        self.assertEqual(lightweight.lifecycle, LIFECYCLE_LIGHTWEIGHT)
+        self.assertEqual(len(load_lightweight_tasks(repository)), 1)
+        response = handle_hook(
+            "Stop",
+            self.payload(
+                "Stop",
+                session_id="session-2",
+                turn_id="turn-2",
+                stop_hook_active=False,
+                last_assistant_message="The next task should improve reporting.",
+            ),
+        )
+        self.assertEqual(response, {})
+        self.assertIsNone(load_task(repository, "session-2").evidence)
 
     def test_complete_pending_decision_packet_is_a_pause_not_completion(self) -> None:
         handle_hook(
@@ -410,12 +456,20 @@ class HookTests(unittest.TestCase):
         )
 
         repository = initialize_repository(self.root)
+        previous = load_active_task(repository)
+        assert previous is not None
+        self.assertEqual(previous.session_id, "session-1")
+        lightweight = load_task(repository, "session-2")
+        self.assertEqual(lightweight.lifecycle, LIFECYCLE_LIGHTWEIGHT)
+        context = output["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("lightweight session", context)
+
+        record_intent(repository, session_id="session-2", data=self.intent())
+
         active = load_active_task(repository)
         assert active is not None
         self.assertEqual(active.session_id, "session-2")
         self.assertEqual(active.original_prompt, "Implement the next slice")
-        context = output["hookSpecificOutput"]["additionalContext"]
-        self.assertIn("Northstar is managing this task", context)
         archived = list(
             (self.root / COMPLETED_TASKS_RELATIVE_PATH).glob("*.json")
         )
@@ -433,6 +487,40 @@ class HookTests(unittest.TestCase):
             "",
         )
 
+    def test_failed_promotion_restores_previously_admitted_active_task(self) -> None:
+        self.admit_clean_task()
+        handle_hook(
+            "UserPromptSubmit",
+            self.payload(
+                "UserPromptSubmit",
+                session_id="session-2",
+                turn_id="turn-2",
+                prompt="Implement the next slice",
+            ),
+        )
+        repository = initialize_repository(self.root)
+
+        with (
+            mock.patch(
+                "northstar.tasks.atomic_write",
+                side_effect=OSError("simulated write failure"),
+            ),
+            self.assertRaisesRegex(NorthstarError, "cannot write"),
+        ):
+            record_intent(repository, session_id="session-2", data=self.intent())
+
+        active = load_active_task(repository)
+        assert active is not None
+        self.assertEqual(active.session_id, "session-1")
+        self.assertEqual(
+            load_task(repository, "session-2").lifecycle,
+            LIFECYCLE_LIGHTWEIGHT,
+        )
+        self.assertEqual(
+            list((self.root / COMPLETED_TASKS_RELATIVE_PATH).glob("*.json")),
+            [],
+        )
+
     def test_new_session_does_not_retire_admission_after_repository_changes(
         self,
     ) -> None:
@@ -441,20 +529,26 @@ class HookTests(unittest.TestCase):
         self.git("add", "later.txt")
         self.git("commit", "--quiet", "-m", "Change after admission")
 
-        with self.assertRaisesRegex(NorthstarError, "admission is stale"):
-            handle_hook(
+        handle_hook(
+            "UserPromptSubmit",
+            self.payload(
                 "UserPromptSubmit",
-                self.payload(
-                    "UserPromptSubmit",
-                    session_id="session-2",
-                    turn_id="turn-2",
-                    prompt="Implement the next slice",
-                ),
+                session_id="session-2",
+                turn_id="turn-2",
+                prompt="Implement the next slice",
+            ),
+        )
+        with self.assertRaisesRegex(NorthstarError, "admission is stale"):
+            record_intent(
+                initialize_repository(self.root),
+                session_id="session-2",
+                data=self.intent(),
             )
 
         active = load_active_task(initialize_repository(self.root))
         assert active is not None
         self.assertEqual(active.session_id, "session-1")
+        self.assertEqual(len(load_lightweight_tasks(initialize_repository(self.root))), 1)
         self.assertFalse(
             (self.root / COMPLETED_TASKS_RELATIVE_PATH).exists()
         )
@@ -465,20 +559,26 @@ class HookTests(unittest.TestCase):
         self.admit_clean_task()
         (self.root / "feature.txt").write_text("dirty\n", encoding="utf-8")
 
-        with self.assertRaisesRegex(NorthstarError, "working tree is dirty"):
-            handle_hook(
+        handle_hook(
+            "UserPromptSubmit",
+            self.payload(
                 "UserPromptSubmit",
-                self.payload(
-                    "UserPromptSubmit",
-                    session_id="session-2",
-                    turn_id="turn-2",
-                    prompt="Implement the next slice",
-                ),
+                session_id="session-2",
+                turn_id="turn-2",
+                prompt="Implement the next slice",
+            ),
+        )
+        with self.assertRaisesRegex(NorthstarError, "working tree is dirty"):
+            record_intent(
+                initialize_repository(self.root),
+                session_id="session-2",
+                data=self.intent(),
             )
 
         active = load_active_task(initialize_repository(self.root))
         assert active is not None
         self.assertEqual(active.session_id, "session-1")
+        self.assertEqual(len(load_lightweight_tasks(initialize_repository(self.root))), 1)
         self.assertFalse(
             (self.root / COMPLETED_TASKS_RELATIVE_PATH).exists()
         )

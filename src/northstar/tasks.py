@@ -20,8 +20,8 @@ from northstar.core import (
 )
 
 
-TASK_VERSION = 3
-SUPPORTED_TASK_VERSIONS = frozenset({1, 2, 3})
+TASK_VERSION = 4
+SUPPORTED_TASK_VERSIONS = frozenset({1, 2, 3, 4})
 COMPLETED_TASKS_RELATIVE_PATH = TASKS_RELATIVE_PATH / "completed"
 INTENT_FIELDS = (
     "goal",
@@ -37,6 +37,7 @@ DECISION_PACKET_FIELDS = (
     "why_this_belongs_to_human",
 )
 PHASE_AWAITING_INTENT = "awaiting_intent"
+PHASE_LIGHTWEIGHT = "lightweight"
 PHASE_AWAITING_DECISION = "awaiting_decision"
 PHASE_RESOLVING_DECISION = "resolving_decision"
 PHASE_EXECUTING = "executing"
@@ -59,6 +60,9 @@ CHECK_STATES = frozenset(
 ADMISSION_ADMITTED = "admitted"
 ADMISSION_WITHHELD = "withheld"
 ADMISSION_STATES = frozenset({ADMISSION_ADMITTED, ADMISSION_WITHHELD})
+LIFECYCLE_LIGHTWEIGHT = "lightweight"
+LIFECYCLE_IMPLEMENTATION = "implementation"
+LIFECYCLES = frozenset({LIFECYCLE_LIGHTWEIGHT, LIFECYCLE_IMPLEMENTATION})
 
 
 @dataclass(frozen=True)
@@ -219,6 +223,7 @@ class Task:
     session_id: str
     starting_commit: str
     working_tree_clean: bool
+    lifecycle: str
     original_prompt: str
     user_messages: tuple[UserMessage, ...]
     intent: Intent | None
@@ -251,6 +256,8 @@ class Task:
             "phase": self.phase,
             "events": list(self.events),
         }
+        if self.version >= 4:
+            data["lifecycle"] = self.lifecycle
         if self.version >= 2:
             data.update(
                 {
@@ -295,10 +302,9 @@ def start_or_update_task(
     path = task_path(repository, session_id)
     existing_tasks = load_tasks(repository)
     matching_tasks = [task for task in existing_tasks if task.session_id == session_id]
-    if len(existing_tasks) > 1:
+    if len(matching_tasks) > 1:
         raise NorthstarError(
-            "multiple Northstar task records exist; V0 does not support concurrent "
-            "tasks in one working tree"
+            f"multiple Northstar records exist for Codex session {session_id!r}"
         )
     if matching_tasks:
         task = load_task(repository, session_id)
@@ -328,7 +334,11 @@ def start_or_update_task(
             },
         )
         pending_decision = task.pending_decision
-        phase = PHASE_AWAITING_INTENT
+        phase = (
+            PHASE_LIGHTWEIGHT
+            if task.lifecycle == LIFECYCLE_LIGHTWEIGHT
+            else PHASE_AWAITING_INTENT
+        )
         if pending_decision is not None:
             pending_decision = replace(
                 pending_decision,
@@ -358,37 +368,27 @@ def start_or_update_task(
         _write_task(path, updated)
         return updated, False
 
-    if existing_tasks:
-        raise NorthstarError(
-            "another Northstar task already exists in this working tree; V0 supports "
-            "one managed Codex session at a time"
-        )
-    if not working_tree_is_clean(repository):
-        raise NorthstarError(
-            "the working tree is not clean; commit or otherwise resolve existing "
-            "changes before starting a V0 managed task"
-        )
-
     message = UserMessage(turn_id=turn_id, prompt=prompt)
     task = Task(
         version=TASK_VERSION,
         session_id=session_id,
         starting_commit=current_commit(repository),
-        working_tree_clean=True,
+        working_tree_clean=working_tree_is_clean(repository),
+        lifecycle=LIFECYCLE_LIGHTWEIGHT,
         original_prompt=prompt,
         user_messages=(message,),
         intent=None,
         intent_message_count=0,
         pending_decision=None,
         resolved_decisions=(),
-        phase=PHASE_AWAITING_INTENT,
+        phase=PHASE_LIGHTWEIGHT,
         evidence=None,
         admission=None,
         review_requested_fingerprint=None,
         events=(
             {
                 "sequence": 1,
-                "type": "task_started",
+                "type": "session_started",
                 "turn_id": turn_id,
             },
         ),
@@ -402,13 +402,16 @@ def record_intent(
 ) -> tuple[Task, bool]:
     """Record the current four-field intent projection for a task."""
 
+    intent = parse_intent(data, "intent")
     task = load_task(repository, session_id)
     if task.pending_decision is not None:
         raise NorthstarError(
             "cannot record intent while a Decision Packet is pending; resolve the "
             "captured user response first"
         )
-    intent = parse_intent(data, "intent")
+    archived: tuple[Path, Path] | None = None
+    if task.lifecycle == LIFECYCLE_LIGHTWEIGHT:
+        task, archived = _prepare_lightweight_promotion(repository, task)
     message_count = len(task.user_messages)
     if task.intent == intent and task.intent_message_count == message_count:
         return task, False
@@ -433,7 +436,12 @@ def record_intent(
         review_requested_fingerprint=None,
         events=events,
     )
-    _write_task(task_path(repository, session_id), updated)
+    try:
+        _write_task(task_path(repository, session_id), updated)
+    except BaseException:
+        if archived is not None:
+            _restore_archived_task(*archived)
+        raise
     return updated, True
 
 
@@ -701,19 +709,104 @@ def load_tasks(repository: Repository) -> tuple[Task, ...]:
 
 
 def load_active_task(repository: Repository) -> Task | None:
-    tasks = load_tasks(repository)
+    tasks = tuple(
+        task
+        for task in load_tasks(repository)
+        if task.lifecycle == LIFECYCLE_IMPLEMENTATION
+    )
     if len(tasks) > 1:
         raise NorthstarError(
-            "multiple Northstar task records exist; V0 does not support concurrent "
-            "tasks in one working tree"
+            "multiple implementation tasks exist; Northstar supports one active "
+            "implementation task per working tree"
         )
     return tasks[0] if tasks else None
+
+
+def load_lightweight_tasks(repository: Repository) -> tuple[Task, ...]:
+    return tuple(
+        task
+        for task in load_tasks(repository)
+        if task.lifecycle == LIFECYCLE_LIGHTWEIGHT
+    )
+
+
+def _prepare_lightweight_promotion(
+    repository: Repository, task: Task
+) -> tuple[Task, tuple[Path, Path] | None]:
+    """Prepare one atomic intent write after validating slot invariants."""
+
+    if not working_tree_is_clean(repository):
+        raise NorthstarError(
+            "cannot promote this lightweight session while the working tree is dirty; "
+            "finish the current repository work before starting implementation"
+        )
+
+    active = load_active_task(repository)
+    archived: tuple[Path, Path] | None = None
+    if active is not None and active.session_id != task.session_id:
+        admission = active.admission
+        if admission is None or admission.status != ADMISSION_ADMITTED:
+            raise NorthstarError(
+                "another implementation task already occupies this working tree; "
+                "finish its admission before promoting this session"
+            )
+        # The local import avoids coupling task-state parsing to admission assembly.
+        from northstar.admission import snapshot_repository
+
+        current = snapshot_repository(repository, active.starting_commit)
+        if admission.fingerprint != current.fingerprint:
+            raise NorthstarError(
+                "the active implementation task's admission is stale; review it "
+                "again before promoting this session"
+            )
+        source = task_path(repository, active.session_id)
+        destination = archive_completed_task(
+            repository, session_id=active.session_id
+        )
+        archived = (source, destination)
+
+    starting_commit = current_commit(repository)
+    events = task.events + (
+        {
+            "sequence": len(task.events) + 1,
+            "type": "task_promoted",
+            "starting_commit": starting_commit,
+        },
+    )
+    promoted = replace(
+        task,
+        version=TASK_VERSION,
+        starting_commit=starting_commit,
+        working_tree_clean=True,
+        lifecycle=LIFECYCLE_IMPLEMENTATION,
+        phase=PHASE_AWAITING_INTENT,
+        events=events,
+    )
+    return promoted, archived
+
+
+def _restore_archived_task(source: Path, destination: Path) -> None:
+    try:
+        os.replace(destination, source)
+        for changed_directory in (source.parent, destination.parent):
+            descriptor = os.open(changed_directory, os.O_RDONLY)
+            try:
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
+    except OSError as error:
+        raise NorthstarError(
+            "intent promotion failed and the previous active task could not be "
+            f"restored from {destination}: {error}"
+        ) from error
 
 
 def archive_completed_task(repository: Repository, *, session_id: str) -> Path:
     """Move one completed task out of the active slot without discarding its record."""
 
     task = load_task(repository, session_id)
+    if task.lifecycle != LIFECYCLE_IMPLEMENTATION:
+        raise NorthstarError("cannot archive a lightweight session as completed")
     if task.admission is None or task.admission.status != ADMISSION_ADMITTED:
         raise NorthstarError("cannot archive a task without an admitted completion")
 
@@ -1056,6 +1149,8 @@ def parse_task(data: dict[str, Any], path: Path) -> Task:
         }
     if version >= 3:
         expected = expected | {"pending_decision", "resolved_decisions"}
+    if version >= 4:
+        expected = expected | {"lifecycle"}
     fields = set(data)
     if fields != expected:
         unknown = sorted(fields - expected)
@@ -1072,8 +1167,16 @@ def parse_task(data: dict[str, Any], path: Path) -> Task:
     starting_commit = data["starting_commit"]
     if not isinstance(starting_commit, str) or not starting_commit:
         raise NorthstarError(f"{path} starting_commit must be a non-empty string")
-    if data["working_tree_clean"] is not True:
-        raise NorthstarError(f"{path} must confirm a clean starting working tree")
+    working_tree_clean = data["working_tree_clean"]
+    if not isinstance(working_tree_clean, bool):
+        raise NorthstarError(f"{path} working_tree_clean must be a boolean")
+    lifecycle = LIFECYCLE_IMPLEMENTATION
+    if version >= 4:
+        lifecycle = data["lifecycle"]
+        if lifecycle not in LIFECYCLES:
+            raise NorthstarError(f"{path} has an unsupported lifecycle")
+    if lifecycle == LIFECYCLE_IMPLEMENTATION and not working_tree_clean:
+        raise NorthstarError(f"{path} must confirm a clean implementation baseline")
     original_prompt = data["original_prompt"]
     if not isinstance(original_prompt, str):
         raise NorthstarError(f"{path} original_prompt must be a string")
@@ -1179,7 +1282,9 @@ def parse_task(data: dict[str, Any], path: Path) -> Task:
                     f"{path} review request does not match its evidence"
                 )
 
-    if pending_decision is not None:
+    if lifecycle == LIFECYCLE_LIGHTWEIGHT:
+        expected_phase = PHASE_LIGHTWEIGHT
+    elif pending_decision is not None:
         expected_phase = (
             PHASE_AWAITING_DECISION
             if pending_decision.response is None
@@ -1203,14 +1308,22 @@ def parse_task(data: dict[str, Any], path: Path) -> Task:
             f"{path} phase {phase!r} does not match its current intent state"
         )
     events = _parse_events(data["events"], path)
-    if events[0].get("type") != "task_started" or events[0].get(
-        "turn_id"
-    ) != messages[0].turn_id:
-        raise NorthstarError(f"{path} does not start with its task_started event")
+    starting_event_type = events[0].get("type")
+    if (
+        starting_event_type not in {"task_started", "session_started"}
+        or events[0].get("turn_id") != messages[0].turn_id
+    ):
+        raise NorthstarError(f"{path} does not start with its session event")
+    if version < 4 and starting_event_type != "task_started":
+        raise NorthstarError(f"{path} has a session event from a newer task version")
     message_events = [
         event
         for event in events
-        if event["type"] in {"task_started", "user_message_recorded"}
+        if event["type"] in {
+            "task_started",
+            "session_started",
+            "user_message_recorded",
+        }
     ]
     if [event["turn_id"] for event in message_events] != [
         message.turn_id for message in messages
@@ -1243,6 +1356,40 @@ def parse_task(data: dict[str, Any], path: Path) -> Task:
             or parse_intent(latest["intent"], f"{path} latest intent event") != intent
         ):
             raise NorthstarError(f"{path} current intent does not match its history")
+
+    promotion_events = [event for event in events if event["type"] == "task_promoted"]
+    if lifecycle == LIFECYCLE_LIGHTWEIGHT:
+        if intent is not None or pending_decision is not None or resolved_decisions:
+            raise NorthstarError(f"{path} lightweight session has managed task state")
+        if evidence is not None or admission is not None or promotion_events:
+            raise NorthstarError(f"{path} lightweight session has completion state")
+    elif starting_event_type == "session_started":
+        if len(promotion_events) != 1:
+            raise NorthstarError(f"{path} promoted task must have one promotion event")
+        promotion = promotion_events[0]
+        if intent is None:
+            raise NorthstarError(f"{path} promoted task is missing sparse intent")
+        if (
+            promotion["starting_commit"] != starting_commit
+            or not working_tree_clean
+        ):
+            raise NorthstarError(f"{path} promotion event does not match its baseline")
+        managed_event_types = {
+            "intent_recorded",
+            "intent_updated",
+            "decision_opened",
+            "decision_response_recorded",
+            "decision_resolved",
+            "evidence_collected",
+            "admission_review_requested",
+            "admission_recorded",
+        }
+        if any(
+            event["type"] in managed_event_types
+            and event["sequence"] < promotion["sequence"]
+            for event in events
+        ):
+            raise NorthstarError(f"{path} has managed task history before promotion")
 
     if evidence is not None:
         evidence_events = [
@@ -1295,7 +1442,8 @@ def parse_task(data: dict[str, Any], path: Path) -> Task:
         version=version,
         session_id=session_id,
         starting_commit=starting_commit,
-        working_tree_clean=True,
+        working_tree_clean=working_tree_clean,
+        lifecycle=lifecycle,
         original_prompt=original_prompt,
         user_messages=tuple(messages),
         intent=intent,
@@ -1320,11 +1468,24 @@ def _parse_events(raw_events: Any, path: Path) -> tuple[dict[str, Any], ...]:
                 f"{path} events must have consecutive sequence numbers"
             )
         event_type = event.get("type")
-        if event_type in {"task_started", "user_message_recorded"}:
+        if event_type in {
+            "task_started",
+            "session_started",
+            "user_message_recorded",
+        }:
             expected = {"sequence", "type", "turn_id"}
             if set(event) != expected:
                 raise NorthstarError(f"{path} has a malformed {event_type} event")
             _validate_identifier(event["turn_id"], f"{path} event turn_id")
+        elif event_type == "task_promoted":
+            expected = {"sequence", "type", "starting_commit"}
+            if set(event) != expected:
+                raise NorthstarError(f"{path} has a malformed task_promoted event")
+            if (
+                not isinstance(event["starting_commit"], str)
+                or not event["starting_commit"]
+            ):
+                raise NorthstarError(f"{path} has an invalid promoted baseline")
         elif event_type in {"intent_recorded", "intent_updated"}:
             expected = {"sequence", "type", "message_count", "intent"}
             if set(event) != expected:

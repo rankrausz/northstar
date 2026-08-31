@@ -150,6 +150,33 @@ class CliTests(unittest.TestCase):
         )
         self.assertIn('goal: "Implement recurring bookings"', output.getvalue())
 
+    def test_status_lists_lightweight_sessions_separately(self) -> None:
+        with mock.patch("northstar.core._verify_codex"):
+            initialize(self.root)
+        self.git("add", ".codex/hooks.json", ".northstar/config.json")
+        self.git("commit", "--quiet", "-m", "Initialize Northstar")
+        repository, _ = status(self.root)
+        start_or_update_task(
+            repository,
+            session_id="read-only-session",
+            turn_id="turn-1",
+            prompt="What should happen next?",
+        )
+
+        output = io.StringIO()
+        with (
+            mock.patch("northstar.cli.Path.cwd", return_value=self.root),
+            redirect_stdout(output),
+        ):
+            exit_code = main(["status"])
+
+        self.assertEqual(exit_code, 0)
+        self.assertIn("Task: not started", output.getvalue())
+        self.assertIn("Lightweight sessions: 1", output.getvalue())
+        self.assertIn(
+            'read-only-session: "What should happen next?"', output.getvalue()
+        )
+
     def test_admission_command_and_status_require_current_fingerprint(self) -> None:
         with mock.patch("northstar.core._verify_codex"):
             initialize(self.root)

@@ -131,3 +131,13 @@ Do not record hypothetical problems.
 **Why it matters:** An environmental blocker turned completion admission into an unproductive loop, consuming attention without offering the user a truthful terminal state.
 
 **Northstar implication:** Repeated identical, non-fixable admission blockers should terminate with explicit withheld state and a concise warning instead of continuing indefinitely.
+
+### 2026-08-31 — Read-only questions entered the implementation lifecycle
+
+**Task:** Ask a lightweight follow-up such as what substantial Northstar work should happen next.
+
+**Observed behavior:** The prompt hook immediately created a managed task, required sparse intent, reserved the repository's only implementation slot, and sent an answer-only session through the completion admission contract.
+
+**Why it matters:** A question with no repository changes generated lifecycle work and could block the next implementation task, adding process precisely where Northstar should stay out of the way.
+
+**Northstar implication:** New sessions should begin lightweight and bypass implementation admission. Recording sparse intent before editing should promote a session atomically and enforce the clean baseline and single implementation-task slot at that boundary.

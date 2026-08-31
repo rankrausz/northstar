@@ -10,13 +10,18 @@ from unittest import mock
 
 from northstar.core import initialize, status
 from northstar.tasks import (
+    LIFECYCLE_IMPLEMENTATION,
+    LIFECYCLE_LIGHTWEIGHT,
     PHASE_AWAITING_DECISION,
     PHASE_AWAITING_INTENT,
     PHASE_EXECUTING,
+    PHASE_LIGHTWEIGHT,
     PHASE_RESOLVING_DECISION,
     SUPPORTED_TASK_VERSIONS,
     TASK_VERSION,
     NorthstarError,
+    load_active_task,
+    load_lightweight_tasks,
     load_task,
     open_decision,
     record_intent,
@@ -81,7 +86,7 @@ class TaskTestCase(unittest.TestCase):
 class TaskStateTests(TaskTestCase):
     FIXTURE_DIRECTORY = Path(__file__).with_name("fixtures") / "task_states"
 
-    def test_starts_task_with_exact_prompt_and_clean_commit(self) -> None:
+    def test_starts_lightweight_session_with_exact_prompt(self) -> None:
         prompt = "Implement recurring bookings.\nPreserve cancellation behavior."
 
         task, created = start_or_update_task(
@@ -95,30 +100,39 @@ class TaskStateTests(TaskTestCase):
         self.assertEqual(task.original_prompt, prompt)
         self.assertEqual(task.user_messages[0].prompt, prompt)
         self.assertTrue(task.working_tree_clean)
+        self.assertEqual(task.lifecycle, LIFECYCLE_LIGHTWEIGHT)
         self.assertEqual(
             task.starting_commit, self.git("rev-parse", "HEAD").stdout.strip()
         )
-        self.assertEqual(task.phase, PHASE_AWAITING_INTENT)
+        self.assertEqual(task.phase, PHASE_LIGHTWEIGHT)
         path = task_path(self.repository, task.session_id)
         self.assertEqual(path.parent.name, "tasks")
         self.assertNotIn("unsafe", path.name)
         self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
         self.assertEqual(load_task(self.repository, task.session_id), task)
 
-    def test_refuses_dirty_working_tree_without_creating_task(self) -> None:
+    def test_dirty_tree_allows_lightweight_session_but_refuses_promotion(self) -> None:
         (self.root / "unowned.txt").write_text("existing\n", encoding="utf-8")
 
-        with self.assertRaisesRegex(NorthstarError, "working tree is not clean"):
-            start_or_update_task(
-                self.repository,
-                session_id="session-1",
-                turn_id="turn-1",
-                prompt="Do work",
+        task, created = start_or_update_task(
+            self.repository,
+            session_id="session-1",
+            turn_id="turn-1",
+            prompt="What should happen next?",
+        )
+
+        self.assertTrue(created)
+        self.assertFalse(task.working_tree_clean)
+        self.assertEqual(task.lifecycle, LIFECYCLE_LIGHTWEIGHT)
+        with self.assertRaisesRegex(NorthstarError, "working tree is dirty"):
+            record_intent(
+                self.repository, session_id="session-1", data=self.intent()
             )
+        self.assertIsNone(load_active_task(self.repository))
 
-        self.assertEqual(list((self.root / ".northstar/tasks").glob("*.json")), [])
-
-    def test_prompt_retry_is_idempotent_and_other_session_is_refused(self) -> None:
+    def test_prompt_retry_is_idempotent_and_other_lightweight_session_is_allowed(
+        self,
+    ) -> None:
         first, _ = start_or_update_task(
             self.repository,
             session_id="session-1",
@@ -135,13 +149,92 @@ class TaskStateTests(TaskTestCase):
 
         self.assertFalse(created)
         self.assertEqual(retried, first)
-        with self.assertRaisesRegex(NorthstarError, "one managed Codex session"):
-            start_or_update_task(
-                self.repository,
-                session_id="session-2",
-                turn_id="turn-2",
-                prompt="Different task",
+        second, second_created = start_or_update_task(
+            self.repository,
+            session_id="session-2",
+            turn_id="turn-2",
+            prompt="What should happen next?",
+        )
+        self.assertTrue(second_created)
+        self.assertEqual(second.lifecycle, LIFECYCLE_LIGHTWEIGHT)
+        self.assertEqual(len(load_lightweight_tasks(self.repository)), 2)
+
+    def test_recording_intent_promotes_one_session_and_captures_current_baseline(
+        self,
+    ) -> None:
+        task, _ = start_or_update_task(
+            self.repository,
+            session_id="session-1",
+            turn_id="turn-1",
+            prompt="Implement recurring bookings",
+        )
+        original_baseline = task.starting_commit
+        self.git("commit", "--allow-empty", "--quiet", "-m", "Advance baseline")
+
+        promoted, changed = record_intent(
+            self.repository, session_id="session-1", data=self.intent()
+        )
+
+        self.assertTrue(changed)
+        self.assertEqual(promoted.lifecycle, LIFECYCLE_IMPLEMENTATION)
+        self.assertNotEqual(promoted.starting_commit, original_baseline)
+        self.assertEqual(
+            promoted.starting_commit,
+            self.git("rev-parse", "HEAD").stdout.strip(),
+        )
+        self.assertEqual(promoted.events[-2]["type"], "task_promoted")
+        self.assertEqual(promoted.events[-1]["type"], "intent_recorded")
+        self.assertEqual(load_active_task(self.repository), promoted)
+
+    def test_promotion_is_blocked_by_an_executing_implementation_task(self) -> None:
+        start_or_update_task(
+            self.repository,
+            session_id="session-1",
+            turn_id="turn-1",
+            prompt="Implement recurring bookings",
+        )
+        active, _ = record_intent(
+            self.repository, session_id="session-1", data=self.intent()
+        )
+        start_or_update_task(
+            self.repository,
+            session_id="session-2",
+            turn_id="turn-2",
+            prompt="Implement another feature",
+        )
+
+        with self.assertRaisesRegex(NorthstarError, "already occupies"):
+            record_intent(
+                self.repository, session_id="session-2", data=self.intent()
             )
+
+        self.assertEqual(load_active_task(self.repository), active)
+        blocked = load_task(self.repository, "session-2")
+        self.assertEqual(blocked.lifecycle, LIFECYCLE_LIGHTWEIGHT)
+        self.assertIsNone(blocked.intent)
+
+    def test_failed_intent_write_leaves_session_lightweight(self) -> None:
+        original, _ = start_or_update_task(
+            self.repository,
+            session_id="session-1",
+            turn_id="turn-1",
+            prompt="Implement recurring bookings",
+        )
+
+        with (
+            mock.patch(
+                "northstar.tasks.atomic_write",
+                side_effect=OSError("simulated write failure"),
+            ),
+            self.assertRaisesRegex(NorthstarError, "cannot write"),
+        ):
+            record_intent(
+                self.repository, session_id="session-1", data=self.intent()
+            )
+
+        unchanged = load_task(self.repository, "session-1")
+        self.assertEqual(unchanged, original)
+        self.assertIsNone(load_active_task(self.repository))
 
     def test_records_only_four_intent_fields(self) -> None:
         start_or_update_task(

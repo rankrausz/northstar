@@ -29,6 +29,7 @@ from northstar.tasks import (
     PHASE_RESOLVING_DECISION,
     PHASE_WITHHELD,
     load_active_task,
+    load_lightweight_tasks,
     open_decision,
     record_intent,
     render_decision_packet,
@@ -146,6 +147,7 @@ def _status() -> int:
     print(f"Repository: {repository.root}")
     print(f"Configuration: version {config.version}")
     task = load_active_task(repository)
+    lightweight_tasks = load_lightweight_tasks(repository)
     if task is None:
         print("Task: not started")
     else:
@@ -233,6 +235,12 @@ def _status() -> int:
             for check in task.evidence.checks:
                 state = check.state if evidence_current else CHECK_NOT_VERIFIED
                 print(f"  {' '.join(check.command)}: {state}")
+    print(f"Lightweight sessions: {len(lightweight_tasks)}")
+    for lightweight in lightweight_tasks:
+        print(
+            f"  {lightweight.session_id}: "
+            + json.dumps(lightweight.original_prompt, ensure_ascii=False)
+        )
     checks = format_checks(config)
     if checks:
         print("Verification checks:")
