@@ -21,6 +21,7 @@ from northstar.core import (
 
 
 TASK_VERSION = 3
+SUPPORTED_TASK_VERSIONS = frozenset({1, 2, 3})
 COMPLETED_TASKS_RELATIVE_PATH = TASKS_RELATIVE_PATH / "completed"
 INTENT_FIELDS = (
     "goal",
@@ -1041,10 +1042,10 @@ def parse_task(data: dict[str, Any], path: Path) -> Task:
         "events",
     }
     version = data.get("version")
-    if isinstance(version, bool) or version not in {1, 2, 3}:
+    if isinstance(version, bool) or version not in SUPPORTED_TASK_VERSIONS:
         raise NorthstarError(
             f"unsupported Northstar task version {version!r} in {path}; "
-            "this build supports versions 1 through 3"
+            f"this build supports versions 1 through {TASK_VERSION}"
         )
     expected = base_fields
     if version >= 2:

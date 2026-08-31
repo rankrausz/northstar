@@ -1,0 +1,73 @@
+{
+  "events": [
+    {
+      "sequence": 1,
+      "turn_id": "turn-1",
+      "type": "task_started"
+    },
+    {
+      "intent": {
+        "explicit_constraints": [
+          "Preserve cancellation behavior"
+        ],
+        "explicit_non_goals": [
+          "Do not redesign the booking UI"
+        ],
+        "goal": "Implement recurring bookings",
+        "unresolved_product_uncertainty": []
+      },
+      "message_count": 1,
+      "sequence": 2,
+      "type": "intent_recorded"
+    },
+    {
+      "sequence": 3,
+      "turn_id": "turn-2",
+      "type": "user_message_recorded"
+    },
+    {
+      "intent": {
+        "explicit_constraints": [
+          "Preserve cancellation behavior"
+        ],
+        "explicit_non_goals": [
+          "Monthly recurrence",
+          "Do not redesign the booking UI"
+        ],
+        "goal": "Implement weekly recurring bookings",
+        "unresolved_product_uncertainty": []
+      },
+      "message_count": 2,
+      "sequence": 4,
+      "type": "intent_updated"
+    }
+  ],
+  "intent": {
+    "explicit_constraints": [
+      "Preserve cancellation behavior"
+    ],
+    "explicit_non_goals": [
+      "Monthly recurrence",
+      "Do not redesign the booking UI"
+    ],
+    "goal": "Implement weekly recurring bookings",
+    "unresolved_product_uncertainty": []
+  },
+  "intent_message_count": 2,
+  "original_prompt": "Add recurring bookings.",
+  "phase": "executing",
+  "session_id": "frozen-task-state-v1",
+  "starting_commit": "4e4f364ca1c5fe7a5766c8c8f584e6d8bc868798",
+  "user_messages": [
+    {
+      "prompt": "Add recurring bookings.",
+      "turn_id": "turn-1"
+    },
+    {
+      "prompt": "Only support weekly recurrence; monthly is out of scope.",
+      "turn_id": "turn-2"
+    }
+  ],
+  "version": 1,
+  "working_tree_clean": true
+}

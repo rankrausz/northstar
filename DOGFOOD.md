@@ -121,3 +121,13 @@ Do not record hypothetical problems.
 **Why it matters:** The response satisfied the requested format while still shifting supervision and completion work back to the user.
 
 **Northstar implication:** Completion must require a clean committed repository state, and the recommended next step must follow the completed task rather than delegate checks, review, or committing that the agent can perform.
+
+### 2026-08-31 — Unwritable Git metadata caused an infinite stop loop
+
+**Task:** Guarantee compatibility with historical task-state versions using frozen fixtures and complete the required committed handoff.
+
+**Observed behavior:** The sandbox allowed worktree edits but denied writes to `.git`, so Codex could not create `index.lock` to commit. The Stop hook repeatedly returned the same commit instruction despite multiple identical permission failures and never reached V0's visible withheld escape path.
+
+**Why it matters:** An environmental blocker turned completion admission into an unproductive loop, consuming attention without offering the user a truthful terminal state.
+
+**Northstar implication:** Repeated identical, non-fixable admission blockers should terminate with explicit withheld state and a concise warning instead of continuing indefinitely.

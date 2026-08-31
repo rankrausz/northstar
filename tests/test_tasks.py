@@ -14,6 +14,8 @@ from northstar.tasks import (
     PHASE_AWAITING_INTENT,
     PHASE_EXECUTING,
     PHASE_RESOLVING_DECISION,
+    SUPPORTED_TASK_VERSIONS,
+    TASK_VERSION,
     NorthstarError,
     load_task,
     open_decision,
@@ -77,6 +79,8 @@ class TaskTestCase(unittest.TestCase):
 
 
 class TaskStateTests(TaskTestCase):
+    FIXTURE_DIRECTORY = Path(__file__).with_name("fixtures") / "task_states"
+
     def test_starts_task_with_exact_prompt_and_clean_commit(self) -> None:
         prompt = "Implement recurring bookings.\nPreserve cancellation behavior."
 
@@ -322,54 +326,42 @@ class TaskStateTests(TaskTestCase):
                 self.repository, session_id="session-1", data=different
             )
 
-    def test_slice_2_task_state_remains_readable_during_upgrade(self) -> None:
-        start_or_update_task(
-            self.repository,
-            session_id="session-1",
-            turn_id="turn-1",
-            prompt="Do work",
+    def test_every_task_state_version_has_a_frozen_compatible_fixture(self) -> None:
+        fixtures = sorted(self.FIXTURE_DIRECTORY.glob("v*.json"))
+        fixture_versions = {
+            int(path.stem.removeprefix("v")) for path in fixtures
+        }
+        self.assertEqual(fixture_versions, set(SUPPORTED_TASK_VERSIONS))
+        self.assertEqual(
+            SUPPORTED_TASK_VERSIONS, frozenset(range(1, TASK_VERSION + 1))
         )
-        record_intent(
-            self.repository, session_id="session-1", data=self.intent()
-        )
-        path = task_path(self.repository, "session-1")
-        legacy = json.loads(path.read_text(encoding="utf-8"))
-        legacy["version"] = 1
-        legacy.pop("evidence")
-        legacy.pop("admission")
-        legacy.pop("review_requested_fingerprint")
-        legacy.pop("pending_decision")
-        legacy.pop("resolved_decisions")
-        path.write_text(json.dumps(legacy), encoding="utf-8")
 
-        task = load_task(self.repository, "session-1")
+        for fixture in fixtures:
+            with self.subTest(fixture=fixture.name):
+                frozen_bytes = fixture.read_bytes()
+                frozen_data = json.loads(frozen_bytes)
+                self.assertEqual(
+                    frozen_data["version"], int(fixture.stem.removeprefix("v"))
+                )
+                session_id = frozen_data["session_id"]
+                path = task_path(self.repository, session_id)
+                path.write_bytes(frozen_bytes)
+                try:
+                    task = load_task(self.repository, session_id)
+                    self.assertEqual(task.version, frozen_data["version"])
+                    self.assertEqual(task.to_dict(), frozen_data)
 
-        self.assertEqual(task.version, 1)
-        self.assertTrue(task.intent_is_current)
-        self.assertIsNone(task.evidence)
-
-    def test_slice_3_task_state_remains_readable_during_upgrade(self) -> None:
-        start_or_update_task(
-            self.repository,
-            session_id="session-1",
-            turn_id="turn-1",
-            prompt="Do work",
-        )
-        record_intent(
-            self.repository, session_id="session-1", data=self.intent()
-        )
-        path = task_path(self.repository, "session-1")
-        legacy = json.loads(path.read_text(encoding="utf-8"))
-        legacy["version"] = 2
-        legacy.pop("pending_decision")
-        legacy.pop("resolved_decisions")
-        path.write_text(json.dumps(legacy), encoding="utf-8")
-
-        task = load_task(self.repository, "session-1")
-
-        self.assertEqual(task.version, 2)
-        self.assertIsNone(task.pending_decision)
-        self.assertEqual(task.resolved_decisions, ())
+                    updated, created = start_or_update_task(
+                        self.repository,
+                        session_id=session_id,
+                        turn_id="post-upgrade-turn",
+                        prompt="Continue with the current Northstar version.",
+                    )
+                    self.assertFalse(created)
+                    self.assertEqual(updated.version, TASK_VERSION)
+                    self.assertEqual(load_task(self.repository, session_id), updated)
+                finally:
+                    path.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

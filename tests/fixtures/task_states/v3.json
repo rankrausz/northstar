@@ -1,0 +1,153 @@
+{
+  "admission": {
+    "fingerprint": "3333333333333333333333333333333333333333333333333333333333333333",
+    "reasons": [
+      "The resolved cancellation semantics are reflected in the implementation."
+    ],
+    "recorded_at": "2026-08-25T12:05:00+00:00",
+    "source": "agent",
+    "status": "admitted"
+  },
+  "events": [
+    {
+      "sequence": 1,
+      "turn_id": "turn-1",
+      "type": "task_started"
+    },
+    {
+      "intent": {
+        "explicit_constraints": [
+          "Preserve cancellation behavior"
+        ],
+        "explicit_non_goals": [],
+        "goal": "Implement recurring bookings",
+        "unresolved_product_uncertainty": [
+          "Cancellation scope needs a product decision"
+        ]
+      },
+      "message_count": 1,
+      "sequence": 2,
+      "type": "intent_recorded"
+    },
+    {
+      "packet": {
+        "decision": "Should cancellation remove one booking or the full series?",
+        "options": [
+          "Cancel only the selected occurrence",
+          "Cancel the selected occurrence and all future occurrences"
+        ],
+        "recommendation": "Cancel only the selected occurrence.",
+        "why_it_matters": "This changes user-visible cancellation behavior.",
+        "why_this_belongs_to_human": "The repository does not establish the intended product semantics."
+      },
+      "sequence": 3,
+      "type": "decision_opened"
+    },
+    {
+      "sequence": 4,
+      "turn_id": "turn-2",
+      "type": "user_message_recorded"
+    },
+    {
+      "sequence": 5,
+      "turn_id": "turn-2",
+      "type": "decision_response_recorded"
+    },
+    {
+      "resolution": "Cancellation affects only the selected occurrence.",
+      "sequence": 6,
+      "type": "decision_resolved"
+    },
+    {
+      "intent": {
+        "explicit_constraints": [
+          "Preserve cancellation behavior",
+          "Cancellation affects only the selected occurrence"
+        ],
+        "explicit_non_goals": [],
+        "goal": "Implement recurring bookings",
+        "unresolved_product_uncertainty": []
+      },
+      "message_count": 2,
+      "sequence": 7,
+      "type": "intent_updated"
+    },
+    {
+      "check_states": [],
+      "fingerprint": "3333333333333333333333333333333333333333333333333333333333333333",
+      "sequence": 8,
+      "type": "evidence_collected"
+    },
+    {
+      "fingerprint": "3333333333333333333333333333333333333333333333333333333333333333",
+      "sequence": 9,
+      "type": "admission_review_requested"
+    },
+    {
+      "fingerprint": "3333333333333333333333333333333333333333333333333333333333333333",
+      "reasons": [
+        "The resolved cancellation semantics are reflected in the implementation."
+      ],
+      "sequence": 10,
+      "source": "agent",
+      "status": "admitted",
+      "type": "admission_recorded"
+    }
+  ],
+  "evidence": {
+    "checks": [],
+    "collected_at": "2026-08-25T12:04:00+00:00",
+    "fingerprint": "3333333333333333333333333333333333333333333333333333333333333333",
+    "proposed_final_message": "Implemented recurring bookings with occurrence-only cancellation.",
+    "tracked_diff": "diff --git a/bookings.py b/bookings.py\n",
+    "tracked_diff_truncated": false,
+    "untracked_files": []
+  },
+  "intent": {
+    "explicit_constraints": [
+      "Preserve cancellation behavior",
+      "Cancellation affects only the selected occurrence"
+    ],
+    "explicit_non_goals": [],
+    "goal": "Implement recurring bookings",
+    "unresolved_product_uncertainty": []
+  },
+  "intent_message_count": 2,
+  "original_prompt": "Implement recurring bookings",
+  "pending_decision": null,
+  "phase": "admitted",
+  "resolved_decisions": [
+    {
+      "packet": {
+        "decision": "Should cancellation remove one booking or the full series?",
+        "options": [
+          "Cancel only the selected occurrence",
+          "Cancel the selected occurrence and all future occurrences"
+        ],
+        "recommendation": "Cancel only the selected occurrence.",
+        "why_it_matters": "This changes user-visible cancellation behavior.",
+        "why_this_belongs_to_human": "The repository does not establish the intended product semantics."
+      },
+      "resolution": "Cancellation affects only the selected occurrence.",
+      "response": {
+        "prompt": "Cancel just the selected occurrence.",
+        "turn_id": "turn-2"
+      }
+    }
+  ],
+  "review_requested_fingerprint": null,
+  "session_id": "frozen-task-state-v3",
+  "starting_commit": "e9c45544ceceb4b3ddc3a9d5aeea84a047bed2f4",
+  "user_messages": [
+    {
+      "prompt": "Implement recurring bookings",
+      "turn_id": "turn-1"
+    },
+    {
+      "prompt": "Cancel just the selected occurrence.",
+      "turn_id": "turn-2"
+    }
+  ],
+  "version": 3,
+  "working_tree_clean": true
+}

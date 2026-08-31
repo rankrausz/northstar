@@ -1,0 +1,114 @@
+{
+  "admission": {
+    "fingerprint": "2222222222222222222222222222222222222222222222222222222222222222",
+    "reasons": [
+      "The implementation satisfies the recorded intent and configured checks."
+    ],
+    "recorded_at": "2026-08-20T10:04:00+00:00",
+    "source": "agent",
+    "status": "admitted"
+  },
+  "events": [
+    {
+      "sequence": 1,
+      "turn_id": "turn-1",
+      "type": "task_started"
+    },
+    {
+      "intent": {
+        "explicit_constraints": [
+          "Preserve cancellation behavior"
+        ],
+        "explicit_non_goals": [
+          "Do not redesign the booking UI"
+        ],
+        "goal": "Implement recurring bookings",
+        "unresolved_product_uncertainty": []
+      },
+      "message_count": 1,
+      "sequence": 2,
+      "type": "intent_recorded"
+    },
+    {
+      "check_states": [
+        "confirmed success"
+      ],
+      "fingerprint": "2222222222222222222222222222222222222222222222222222222222222222",
+      "sequence": 3,
+      "type": "evidence_collected"
+    },
+    {
+      "fingerprint": "2222222222222222222222222222222222222222222222222222222222222222",
+      "sequence": 4,
+      "type": "admission_review_requested"
+    },
+    {
+      "fingerprint": "2222222222222222222222222222222222222222222222222222222222222222",
+      "reasons": [
+        "The implementation satisfies the recorded intent and configured checks."
+      ],
+      "sequence": 5,
+      "source": "agent",
+      "status": "admitted",
+      "type": "admission_recorded"
+    }
+  ],
+  "evidence": {
+    "checks": [
+      {
+        "command": [
+          "python",
+          "-m",
+          "unittest"
+        ],
+        "ended_at": "2026-08-20T10:03:00+00:00",
+        "exit_code": 0,
+        "output_truncated": false,
+        "started_at": "2026-08-20T10:02:00+00:00",
+        "state": "confirmed success",
+        "stderr": "",
+        "stdout": "Ran 24 tests in 1.234s\n\nOK\n",
+        "timeout_seconds": 120
+      }
+    ],
+    "collected_at": "2026-08-20T10:03:00+00:00",
+    "fingerprint": "2222222222222222222222222222222222222222222222222222222222222222",
+    "proposed_final_message": "Implemented recurring bookings and preserved cancellation behavior.",
+    "tracked_diff": "diff --git a/bookings.py b/bookings.py\n",
+    "tracked_diff_truncated": false,
+    "untracked_files": [
+      {
+        "content": "weekly\n",
+        "content_truncated": false,
+        "kind": "file",
+        "path": "fixtures/recurrence.txt",
+        "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "size_bytes": 7
+      }
+    ]
+  },
+  "intent": {
+    "explicit_constraints": [
+      "Preserve cancellation behavior"
+    ],
+    "explicit_non_goals": [
+      "Do not redesign the booking UI"
+    ],
+    "goal": "Implement recurring bookings",
+    "unresolved_product_uncertainty": []
+  },
+  "intent_message_count": 1,
+  "original_prompt": "Add recurring bookings.",
+  "phase": "admitted",
+  "review_requested_fingerprint": null,
+  "session_id": "frozen-task-state-v2",
+  "starting_commit": "f76ccc25ee175dc71b61512dc18ea5f1096cd7be",
+  "user_messages": [
+    {
+      "prompt": "Add recurring bookings.",
+      "turn_id": "turn-1"
+    }
+  ],
+  "version": 2,
+  "working_tree_clean": true
+}
