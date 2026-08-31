@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,7 @@ from northstar.core import (
 
 
 TASK_VERSION = 2
+COMPLETED_TASKS_RELATIVE_PATH = TASKS_RELATIVE_PATH / "completed"
 INTENT_FIELDS = (
     "goal",
     "explicit_constraints",
@@ -463,6 +465,47 @@ def load_active_task(repository: Repository) -> Task | None:
             "tasks in one working tree"
         )
     return tasks[0] if tasks else None
+
+
+def archive_completed_task(repository: Repository, *, session_id: str) -> Path:
+    """Move one completed task out of the active slot without discarding its record."""
+
+    task = load_task(repository, session_id)
+    if task.admission is None or task.admission.status != ADMISSION_ADMITTED:
+        raise NorthstarError("cannot archive a task without an admitted completion")
+
+    source = task_path(repository, session_id)
+    directory = repository.root / COMPLETED_TASKS_RELATIVE_PATH
+    if directory.is_symlink():
+        raise NorthstarError(f"refusing to manage symlinked path {directory}")
+    if directory.exists() and not directory.is_dir():
+        raise NorthstarError(f"expected a directory at {directory}")
+    try:
+        directory.mkdir(mode=0o700, exist_ok=True)
+    except OSError as error:
+        raise NorthstarError(
+            f"cannot create completed task storage {directory}: {error}"
+        ) from error
+
+    destination = directory / source.name
+    _validate_task_file(destination)
+    if destination.exists():
+        raise NorthstarError(
+            f"completed task state already exists for session {session_id!r}"
+        )
+    try:
+        os.replace(source, destination)
+        for changed_directory in (source.parent, destination.parent):
+            descriptor = os.open(changed_directory, os.O_RDONLY)
+            try:
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
+    except OSError as error:
+        raise NorthstarError(
+            f"cannot archive completed task state {source}: {error}"
+        ) from error
+    return destination
 
 
 def task_path(repository: Repository, session_id: str) -> Path:

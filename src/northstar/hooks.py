@@ -15,10 +15,18 @@ from northstar.admission import (
     render_admission_request,
     snapshot_repository,
 )
-from northstar.core import Config, NorthstarError, Repository, status
+from northstar.core import (
+    Config,
+    NorthstarError,
+    Repository,
+    status,
+    working_tree_is_clean,
+)
 from northstar.tasks import (
     ADMISSION_ADMITTED,
     ADMISSION_WITHHELD,
+    archive_completed_task,
+    load_active_task,
     load_task,
     start_or_update_task,
 )
@@ -80,6 +88,23 @@ def _handle_prompt(
         raise NorthstarError("hook field `turn_id` must be a non-empty string")
     if not isinstance(prompt, str):
         raise NorthstarError("hook field `prompt` must be a string")
+
+    existing = load_active_task(repository)
+    if existing is not None and existing.session_id != data["session_id"]:
+        admission = existing.admission
+        if admission is not None and admission.status == ADMISSION_ADMITTED:
+            if not working_tree_is_clean(repository):
+                raise NorthstarError(
+                    "the previous task is admitted, but the working tree is dirty; "
+                    "finish its repository handoff before starting another task"
+                )
+            current = snapshot_repository(repository, existing.starting_commit)
+            if admission.fingerprint != current.fingerprint:
+                raise NorthstarError(
+                    "the previous task's admission is stale for the current "
+                    "repository; review it again before starting another task"
+                )
+            archive_completed_task(repository, session_id=existing.session_id)
 
     task, created = start_or_update_task(
         repository,

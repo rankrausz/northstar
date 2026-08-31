@@ -7,9 +7,18 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from northstar.admission import record_agent_admission
 from northstar.core import NORTHSTAR_HOOK_GROUPS, initialize
 from northstar.hooks import handle_hook, hook_failure
-from northstar.tasks import load_task, record_intent
+from northstar.tasks import (
+    ADMISSION_ADMITTED,
+    COMPLETED_TASKS_RELATIVE_PATH,
+    NorthstarError,
+    load_active_task,
+    load_task,
+    record_intent,
+    task_path,
+)
 
 
 class HookTests(unittest.TestCase):
@@ -28,10 +37,11 @@ class HookTests(unittest.TestCase):
         self.git("add", ".codex/hooks.json", ".northstar/config.json")
         self.git("commit", "--quiet", "-m", "Initialize Northstar")
 
-    def git(self, *arguments: str) -> None:
-        subprocess.run(
+    def git(self, *arguments: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
             ["git", *arguments],
             cwd=self.root,
+            text=True,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             check=True,
@@ -54,6 +64,42 @@ class HookTests(unittest.TestCase):
             "explicit_non_goals": [],
             "unresolved_product_uncertainty": [],
         }
+
+    def admit_clean_task(self) -> None:
+        handle_hook(
+            "UserPromptSubmit",
+            self.payload(
+                "UserPromptSubmit",
+                turn_id="turn-1",
+                prompt="Implement feature",
+            ),
+        )
+        repository = initialize_repository(self.root)
+        record_intent(repository, session_id="session-1", data=self.intent())
+        (self.root / "feature.txt").write_text("done\n", encoding="utf-8")
+        self.git("add", "feature.txt")
+        self.git("commit", "--quiet", "-m", "Implement feature")
+        response = handle_hook(
+            "Stop",
+            self.payload(
+                "Stop",
+                turn_id="turn-1",
+                stop_hook_active=False,
+                last_assistant_message="Done",
+            ),
+        )
+        self.assertEqual(response["decision"], "block")
+        task = load_task(repository, "session-1")
+        assert task.evidence is not None
+        record_agent_admission(
+            repository,
+            session_id="session-1",
+            data={
+                "fingerprint": task.evidence.fingerprint,
+                "status": ADMISSION_ADMITTED,
+                "reasons": ["Reviewed and complete"],
+            },
+        )
 
     def test_prompt_hook_starts_task_and_injects_sparse_protocol(self) -> None:
         output = handle_hook(
@@ -135,6 +181,95 @@ class HookTests(unittest.TestCase):
 
         self.assertEqual(group["matcher"], "Edit|Write")
         self.assertNotIn("Bash", group["matcher"])
+
+    def test_new_session_retires_current_admitted_task_and_starts_cleanly(
+        self,
+    ) -> None:
+        self.admit_clean_task()
+
+        output = handle_hook(
+            "UserPromptSubmit",
+            self.payload(
+                "UserPromptSubmit",
+                session_id="session-2",
+                turn_id="turn-2",
+                prompt="Implement the next slice",
+            ),
+        )
+
+        repository = initialize_repository(self.root)
+        active = load_active_task(repository)
+        assert active is not None
+        self.assertEqual(active.session_id, "session-2")
+        self.assertEqual(active.original_prompt, "Implement the next slice")
+        context = output["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("Northstar is managing this task", context)
+        archived = list(
+            (self.root / COMPLETED_TASKS_RELATIVE_PATH).glob("*.json")
+        )
+        self.assertEqual(len(archived), 1)
+        self.assertEqual(
+            json.loads(archived[0].read_text(encoding="utf-8"))["session_id"],
+            "session-1",
+        )
+        self.assertEqual(
+            list((self.root / ".northstar/tasks").glob("*.json")),
+            [task_path(repository, active.session_id)],
+        )
+        self.assertEqual(
+            self.git("status", "--porcelain=v1", "--untracked-files=all").stdout,
+            "",
+        )
+
+    def test_new_session_does_not_retire_admission_after_repository_changes(
+        self,
+    ) -> None:
+        self.admit_clean_task()
+        (self.root / "later.txt").write_text("changed later\n", encoding="utf-8")
+        self.git("add", "later.txt")
+        self.git("commit", "--quiet", "-m", "Change after admission")
+
+        with self.assertRaisesRegex(NorthstarError, "admission is stale"):
+            handle_hook(
+                "UserPromptSubmit",
+                self.payload(
+                    "UserPromptSubmit",
+                    session_id="session-2",
+                    turn_id="turn-2",
+                    prompt="Implement the next slice",
+                ),
+            )
+
+        active = load_active_task(initialize_repository(self.root))
+        assert active is not None
+        self.assertEqual(active.session_id, "session-1")
+        self.assertFalse(
+            (self.root / COMPLETED_TASKS_RELATIVE_PATH).exists()
+        )
+
+    def test_new_session_does_not_retire_admitted_task_with_dirty_tree(
+        self,
+    ) -> None:
+        self.admit_clean_task()
+        (self.root / "feature.txt").write_text("dirty\n", encoding="utf-8")
+
+        with self.assertRaisesRegex(NorthstarError, "working tree is dirty"):
+            handle_hook(
+                "UserPromptSubmit",
+                self.payload(
+                    "UserPromptSubmit",
+                    session_id="session-2",
+                    turn_id="turn-2",
+                    prompt="Implement the next slice",
+                ),
+            )
+
+        active = load_active_task(initialize_repository(self.root))
+        assert active is not None
+        self.assertEqual(active.session_id, "session-1")
+        self.assertFalse(
+            (self.root / COMPLETED_TASKS_RELATIVE_PATH).exists()
+        )
 
     def test_hook_failures_block_prompt_edit_and_completion(
         self,

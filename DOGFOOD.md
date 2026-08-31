@@ -81,3 +81,13 @@ Do not record hypothetical problems.
 **Why it matters:** The handoff shifted repository cleanup back to the user and recommended an action that could not succeed, adding exactly the supervision Northstar is intended to remove.
 
 **Northstar implication:** Before recommending a new managed task, Codex must verify that the repository satisfies Northstar's start conditions and finish the current repository handoff or clearly identify the remaining human-owned action.
+
+### 2026-08-31 — Admitted task record permanently occupied the active slot
+
+**Task:** Start V0 Slice 4 after committing and admitting Slice 3, including after archiving an earlier failed Slice 4 Codex task.
+
+**Observed behavior:** The new session was blocked because Slice 3's admitted JSON record remained in the active task directory. Archiving the Codex UI task did not alter Northstar's repository-local state, and Northstar had no completed-task retirement transition.
+
+**Why it matters:** Even after the repository was clean and completion was admitted, the user still could not perform the recommended next step without understanding and manually repairing Northstar's internal state.
+
+**Northstar implication:** On a prompt from a new session, Northstar should preserve and retire a prior task automatically only when its admission is current and the working tree is clean; stale, withheld, or dirty tasks must continue to block.
