@@ -41,3 +41,13 @@ Do not record hypothetical problems.
 **Why it matters:** The user had to interpret a technical security mechanism and reconstruct the project state, which is precisely the attention and supervision Northstar is meant to remove.
 
 **Northstar implication:** Every handoff should clearly separate completed work, current operational state, agent-owned next work, and any human-owned action. A human action must include the reason it belongs to the human, a recommendation, and the exact minimal action required.
+
+### 2026-08-31 — Next-task handoff omitted the actual task
+
+**Task:** Commit the accepted Slice 1 and Slice 2 baseline and explain what should happen next.
+
+**Observed behavior:** The handoff told the user to start a new Codex task with the next substantial implementation request, but did not identify that request as Slice 3 or provide the concrete task wording.
+
+**Why it matters:** The user had to reconstruct the roadmap before delegating again, creating avoidable planning and supervision work.
+
+**Northstar implication:** A handoff that requires a new task must name the exact next outcome and provide concise, ready-to-use task wording.
