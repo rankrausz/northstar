@@ -10,11 +10,15 @@ from unittest import mock
 
 from northstar.core import initialize, status
 from northstar.tasks import (
+    PHASE_AWAITING_DECISION,
     PHASE_AWAITING_INTENT,
     PHASE_EXECUTING,
+    PHASE_RESOLVING_DECISION,
     NorthstarError,
     load_task,
+    open_decision,
     record_intent,
+    resolve_decision,
     start_or_update_task,
     task_path,
 )
@@ -54,6 +58,21 @@ class TaskTestCase(unittest.TestCase):
             "explicit_constraints": ["Preserve cancellation behavior"],
             "explicit_non_goals": ["Do not redesign the booking UI"],
             "unresolved_product_uncertainty": [],
+        }
+
+    @staticmethod
+    def decision_packet() -> dict[str, object]:
+        return {
+            "decision": "Should cancellation remove one booking or the full series?",
+            "why_it_matters": "This changes user-visible cancellation behavior.",
+            "options": [
+                "Cancel only the selected occurrence",
+                "Cancel the selected occurrence and all future occurrences",
+            ],
+            "recommendation": "Cancel only the selected occurrence.",
+            "why_this_belongs_to_human": (
+                "The repository does not establish the intended product semantics."
+            ),
         }
 
 
@@ -204,6 +223,105 @@ class TaskStateTests(TaskTestCase):
 
         self.assertTrue(json.loads(path.read_text(encoding="utf-8"))["future_field"])
 
+    def test_decision_response_is_retained_and_resolved_in_the_same_task(self) -> None:
+        start_or_update_task(
+            self.repository,
+            session_id="session-1",
+            turn_id="turn-1",
+            prompt="Implement recurring bookings",
+        )
+        record_intent(
+            self.repository, session_id="session-1", data=self.intent()
+        )
+
+        task, changed = open_decision(
+            self.repository,
+            session_id="session-1",
+            data=self.decision_packet(),
+        )
+
+        self.assertTrue(changed)
+        self.assertEqual(task.phase, PHASE_AWAITING_DECISION)
+        self.assertIsNotNone(task.pending_decision)
+        self.assertEqual(task.resolved_decisions, ())
+        retried, changed = open_decision(
+            self.repository,
+            session_id="session-1",
+            data=self.decision_packet(),
+        )
+        self.assertFalse(changed)
+        self.assertEqual(retried, task)
+
+        response = "Cancel just the selected occurrence."
+        task, created = start_or_update_task(
+            self.repository,
+            session_id="session-1",
+            turn_id="turn-2",
+            prompt=response,
+        )
+
+        self.assertFalse(created)
+        self.assertEqual(task.session_id, "session-1")
+        self.assertEqual(task.original_prompt, "Implement recurring bookings")
+        self.assertEqual(task.phase, PHASE_RESOLVING_DECISION)
+        assert task.pending_decision is not None
+        self.assertEqual(task.pending_decision.response, response)
+        self.assertEqual(task.pending_decision.response_turn_id, "turn-2")
+        with self.assertRaisesRegex(NorthstarError, "resolve"):
+            record_intent(
+                self.repository, session_id="session-1", data=self.intent()
+            )
+
+        resolution = "Cancellation affects only the selected occurrence."
+        task, changed = resolve_decision(
+            self.repository,
+            session_id="session-1",
+            data={"resolution": resolution},
+        )
+
+        self.assertTrue(changed)
+        self.assertIsNone(task.pending_decision)
+        self.assertEqual(task.phase, PHASE_AWAITING_INTENT)
+        self.assertEqual(len(task.resolved_decisions), 1)
+        self.assertEqual(task.resolved_decisions[0].response, response)
+        self.assertEqual(task.resolved_decisions[0].resolution, resolution)
+        task, _ = record_intent(
+            self.repository, session_id="session-1", data=self.intent()
+        )
+        self.assertEqual(task.phase, PHASE_EXECUTING)
+        self.assertTrue(task.intent_is_current)
+        self.assertEqual(load_task(self.repository, "session-1"), task)
+
+    def test_decision_packet_must_be_complete_and_only_one_may_be_active(self) -> None:
+        start_or_update_task(
+            self.repository,
+            session_id="session-1",
+            turn_id="turn-1",
+            prompt="Implement recurring bookings",
+        )
+        record_intent(
+            self.repository, session_id="session-1", data=self.intent()
+        )
+        incomplete = self.decision_packet()
+        incomplete.pop("recommendation")
+
+        with self.assertRaisesRegex(NorthstarError, "exactly"):
+            open_decision(
+                self.repository, session_id="session-1", data=incomplete
+            )
+
+        open_decision(
+            self.repository,
+            session_id="session-1",
+            data=self.decision_packet(),
+        )
+        different = self.decision_packet()
+        different["decision"] = "Should recurrence default to weekly?"
+        with self.assertRaisesRegex(NorthstarError, "one active human decision"):
+            open_decision(
+                self.repository, session_id="session-1", data=different
+            )
+
     def test_slice_2_task_state_remains_readable_during_upgrade(self) -> None:
         start_or_update_task(
             self.repository,
@@ -220,6 +338,8 @@ class TaskStateTests(TaskTestCase):
         legacy.pop("evidence")
         legacy.pop("admission")
         legacy.pop("review_requested_fingerprint")
+        legacy.pop("pending_decision")
+        legacy.pop("resolved_decisions")
         path.write_text(json.dumps(legacy), encoding="utf-8")
 
         task = load_task(self.repository, "session-1")
@@ -227,6 +347,29 @@ class TaskStateTests(TaskTestCase):
         self.assertEqual(task.version, 1)
         self.assertTrue(task.intent_is_current)
         self.assertIsNone(task.evidence)
+
+    def test_slice_3_task_state_remains_readable_during_upgrade(self) -> None:
+        start_or_update_task(
+            self.repository,
+            session_id="session-1",
+            turn_id="turn-1",
+            prompt="Do work",
+        )
+        record_intent(
+            self.repository, session_id="session-1", data=self.intent()
+        )
+        path = task_path(self.repository, "session-1")
+        legacy = json.loads(path.read_text(encoding="utf-8"))
+        legacy["version"] = 2
+        legacy.pop("pending_decision")
+        legacy.pop("resolved_decisions")
+        path.write_text(json.dumps(legacy), encoding="utf-8")
+
+        task = load_task(self.repository, "session-1")
+
+        self.assertEqual(task.version, 2)
+        self.assertIsNone(task.pending_decision)
+        self.assertEqual(task.resolved_decisions, ())
 
 
 if __name__ == "__main__":

@@ -91,3 +91,23 @@ Do not record hypothetical problems.
 **Why it matters:** Even after the repository was clean and completion was admitted, the user still could not perform the recommended next step without understanding and manually repairing Northstar's internal state.
 
 **Northstar implication:** On a prompt from a new session, Northstar should preserve and retire a prior task automatically only when its admission is current and the working tree is clean; stale, withheld, or dirty tasks must continue to block.
+
+### 2026-08-31 — Known migration ordering failure recurred
+
+**Task:** Implement V0 Slice 4 on top of the live Slice 3-managed task.
+
+**Observed behavior:** The task schema constant was raised before the version-2 compatibility read was complete. The active version-2 record immediately became unreadable, so the pre-edit hook blocked the compatibility patch and required a minimal recovery edit outside the normal edit tool.
+
+**Why it matters:** A documented dogfood failure repeated during the very next schema upgrade, showing that the lesson had not yet become an effective implementation guardrail.
+
+**Northstar implication:** Schema changes must be sequenced explicitly: land and exercise backward-compatible reads first, then activate the new write version. A future observed need may justify automating this check, but V0 should not add speculative migration infrastructure.
+
+### 2026-08-31 — Slice 4 handoff omitted operational status again
+
+**Task:** Implement V0 Slice 4 and report completion clearly.
+
+**Observed behavior:** The completion message listed implementation details and verification, but did not plainly state that the worktree was dirty, that admission had not been recorded, or what concrete step should happen next. The user had to request a simpler status handoff.
+
+**Why it matters:** The implementation may be correct, but the user still had to inspect and reconstruct whether the task was actually ready to hand off, repeating an already observed supervision failure.
+
+**Northstar implication:** A completion handoff should lead with a compact operational state: implemented or not, verification result, admission state, worktree cleanliness, and the exact next action. If that action belongs to the user, say why; otherwise the agent should perform it.

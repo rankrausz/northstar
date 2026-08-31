@@ -216,6 +216,80 @@ class CliTests(unittest.TestCase):
         self.assertNotIn("\nAdmission: admitted\n", stale_output.getvalue())
         self.assertIn("stale admitted", stale_output.getvalue())
 
+    def test_decision_commands_and_status_show_pending_then_resolved(self) -> None:
+        with mock.patch("northstar.core._verify_codex"):
+            initialize(self.root)
+        self.git("add", ".codex/hooks.json", ".northstar/config.json")
+        self.git("commit", "--quiet", "-m", "Initialize Northstar")
+        repository, _ = status(self.root)
+        start_or_update_task(
+            repository,
+            session_id="session-1",
+            turn_id="turn-1",
+            prompt="Implement recurring bookings",
+        )
+        intent = {
+            "goal": "Implement recurring bookings",
+            "explicit_constraints": [],
+            "explicit_non_goals": [],
+            "unresolved_product_uncertainty": [],
+        }
+        record_intent(
+            repository, session_id="session-1", data=intent
+        )
+        packet = {
+            "decision": "What should cancellation affect?",
+            "why_it_matters": "This changes user-visible behavior.",
+            "options": ["One occurrence", "This and future occurrences"],
+            "recommendation": "One occurrence.",
+            "why_this_belongs_to_human": "The intended semantics are not established.",
+        }
+        output = io.StringIO()
+        with (
+            mock.patch("northstar.cli.Path.cwd", return_value=self.root),
+            mock.patch(
+                "northstar.cli.sys.stdin", io.StringIO(json.dumps(packet))
+            ),
+            redirect_stdout(output),
+        ):
+            self.assertEqual(
+                main(["decision", "open", "--session-id", "session-1"]), 0
+            )
+
+        self.assertIn("Registered Northstar task session-1", output.getvalue())
+        self.assertIn("Why this belongs to the human", output.getvalue())
+        start_or_update_task(
+            repository,
+            session_id="session-1",
+            turn_id="turn-2",
+            prompt="Choose one occurrence.",
+        )
+        resolution = {"resolution": "Cancellation affects one occurrence."}
+        with (
+            mock.patch("northstar.cli.Path.cwd", return_value=self.root),
+            mock.patch(
+                "northstar.cli.sys.stdin", io.StringIO(json.dumps(resolution))
+            ),
+            redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(
+                main(["decision", "resolve", "--session-id", "session-1"]), 0
+            )
+        record_intent(repository, session_id="session-1", data=intent)
+
+        status_output = io.StringIO()
+        with (
+            mock.patch("northstar.cli.Path.cwd", return_value=self.root),
+            redirect_stdout(status_output),
+        ):
+            self.assertEqual(main(["status"]), 0)
+
+        self.assertIn("Resolved decisions:", status_output.getvalue())
+        self.assertIn(
+            "Resolution: Cancellation affects one occurrence.",
+            status_output.getvalue(),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

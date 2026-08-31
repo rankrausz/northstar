@@ -20,7 +20,7 @@ from northstar.core import (
 )
 
 
-TASK_VERSION = 2
+TASK_VERSION = 3
 COMPLETED_TASKS_RELATIVE_PATH = TASKS_RELATIVE_PATH / "completed"
 INTENT_FIELDS = (
     "goal",
@@ -28,7 +28,16 @@ INTENT_FIELDS = (
     "explicit_non_goals",
     "unresolved_product_uncertainty",
 )
+DECISION_PACKET_FIELDS = (
+    "decision",
+    "why_it_matters",
+    "options",
+    "recommendation",
+    "why_this_belongs_to_human",
+)
 PHASE_AWAITING_INTENT = "awaiting_intent"
+PHASE_AWAITING_DECISION = "awaiting_decision"
+PHASE_RESOLVING_DECISION = "resolving_decision"
 PHASE_EXECUTING = "executing"
 PHASE_AWAITING_ADMISSION = "awaiting_admission"
 PHASE_ADMITTED = "admitted"
@@ -76,6 +85,45 @@ class UserMessage:
 
     def to_dict(self) -> dict[str, str]:
         return {"turn_id": self.turn_id, "prompt": self.prompt}
+
+
+@dataclass(frozen=True)
+class DecisionPacket:
+    decision: str
+    why_it_matters: str
+    options: tuple[str, ...]
+    recommendation: str
+    why_this_belongs_to_human: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "decision": self.decision,
+            "why_it_matters": self.why_it_matters,
+            "options": list(self.options),
+            "recommendation": self.recommendation,
+            "why_this_belongs_to_human": self.why_this_belongs_to_human,
+        }
+
+
+@dataclass(frozen=True)
+class Decision:
+    packet: DecisionPacket
+    response_turn_id: str | None
+    response: str | None
+    resolution: str | None
+
+    def to_dict(self) -> dict[str, Any]:
+        response = None
+        if self.response_turn_id is not None and self.response is not None:
+            response = {
+                "turn_id": self.response_turn_id,
+                "prompt": self.response,
+            }
+        return {
+            "packet": self.packet.to_dict(),
+            "response": response,
+            "resolution": self.resolution,
+        }
 
 
 @dataclass(frozen=True)
@@ -174,6 +222,8 @@ class Task:
     user_messages: tuple[UserMessage, ...]
     intent: Intent | None
     intent_message_count: int
+    pending_decision: Decision | None
+    resolved_decisions: tuple[Decision, ...]
     phase: str
     evidence: Evidence | None
     admission: Admission | None
@@ -188,7 +238,7 @@ class Task:
         )
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        data = {
             "version": self.version,
             "session_id": self.session_id,
             "starting_commit": self.starting_commit,
@@ -198,13 +248,34 @@ class Task:
             "intent": None if self.intent is None else self.intent.to_dict(),
             "intent_message_count": self.intent_message_count,
             "phase": self.phase,
-            "evidence": None if self.evidence is None else self.evidence.to_dict(),
-            "admission": (
-                None if self.admission is None else self.admission.to_dict()
-            ),
-            "review_requested_fingerprint": self.review_requested_fingerprint,
             "events": list(self.events),
         }
+        if self.version >= 2:
+            data.update(
+                {
+                    "evidence": (
+                        None if self.evidence is None else self.evidence.to_dict()
+                    ),
+                    "admission": (
+                        None if self.admission is None else self.admission.to_dict()
+                    ),
+                    "review_requested_fingerprint": self.review_requested_fingerprint,
+                }
+            )
+        if self.version >= 3:
+            data.update(
+                {
+                    "pending_decision": (
+                        None
+                        if self.pending_decision is None
+                        else self.pending_decision.to_dict()
+                    ),
+                    "resolved_decisions": [
+                        decision.to_dict() for decision in self.resolved_decisions
+                    ],
+                }
+            )
+        return data
 
 
 def start_or_update_task(
@@ -238,19 +309,46 @@ def start_or_update_task(
                     )
                 return task, False
 
+        if (
+            task.pending_decision is not None
+            and task.pending_decision.response is not None
+        ):
+            raise NorthstarError(
+                "the pending decision already has a user response; record its "
+                "resolution before accepting another message"
+            )
+
         message = UserMessage(turn_id=turn_id, prompt=prompt)
-        events = task.events + (
+        new_events: tuple[dict[str, Any], ...] = (
             {
                 "sequence": len(task.events) + 1,
                 "type": "user_message_recorded",
                 "turn_id": turn_id,
             },
         )
+        pending_decision = task.pending_decision
+        phase = PHASE_AWAITING_INTENT
+        if pending_decision is not None:
+            pending_decision = replace(
+                pending_decision,
+                response_turn_id=turn_id,
+                response=prompt,
+            )
+            new_events += (
+                {
+                    "sequence": len(task.events) + 2,
+                    "type": "decision_response_recorded",
+                    "turn_id": turn_id,
+                },
+            )
+            phase = PHASE_RESOLVING_DECISION
+        events = task.events + new_events
         updated = replace(
             task,
             version=TASK_VERSION,
             user_messages=task.user_messages + (message,),
-            phase=PHASE_AWAITING_INTENT,
+            pending_decision=pending_decision,
+            phase=phase,
             evidence=None,
             admission=None,
             review_requested_fingerprint=None,
@@ -280,6 +378,8 @@ def start_or_update_task(
         user_messages=(message,),
         intent=None,
         intent_message_count=0,
+        pending_decision=None,
+        resolved_decisions=(),
         phase=PHASE_AWAITING_INTENT,
         evidence=None,
         admission=None,
@@ -302,6 +402,11 @@ def record_intent(
     """Record the current four-field intent projection for a task."""
 
     task = load_task(repository, session_id)
+    if task.pending_decision is not None:
+        raise NorthstarError(
+            "cannot record intent while a Decision Packet is pending; resolve the "
+            "captured user response first"
+        )
     intent = parse_intent(data, "intent")
     message_count = len(task.user_messages)
     if task.intent == intent and task.intent_message_count == message_count:
@@ -331,6 +436,139 @@ def record_intent(
     return updated, True
 
 
+def open_decision(
+    repository: Repository, *, session_id: str, data: dict[str, Any]
+) -> tuple[Task, bool]:
+    """Register the one human-owned Decision Packet that may pause the task."""
+
+    task = load_task(repository, session_id)
+    if not task.intent_is_current:
+        raise NorthstarError(
+            "cannot open a decision before the sparse intent is current"
+        )
+    packet = parse_decision_packet(data, "Decision Packet")
+    if task.pending_decision is not None:
+        if (
+            task.pending_decision.packet == packet
+            and task.pending_decision.response is None
+        ):
+            return task, False
+        raise NorthstarError(
+            "a Decision Packet is already pending; V0 supports one active human "
+            "decision at a time"
+        )
+
+    decision = Decision(
+        packet=packet,
+        response_turn_id=None,
+        response=None,
+        resolution=None,
+    )
+    events = task.events + (
+        {
+            "sequence": len(task.events) + 1,
+            "type": "decision_opened",
+            "packet": packet.to_dict(),
+        },
+    )
+    updated = replace(
+        task,
+        version=TASK_VERSION,
+        pending_decision=decision,
+        phase=PHASE_AWAITING_DECISION,
+        evidence=None,
+        admission=None,
+        review_requested_fingerprint=None,
+        events=events,
+    )
+    _write_task(task_path(repository, session_id), updated)
+    return updated, True
+
+
+def resolve_decision(
+    repository: Repository, *, session_id: str, data: dict[str, Any]
+) -> tuple[Task, bool]:
+    """Record the active agent's interpretation of the retained user response."""
+
+    if not isinstance(data, dict) or set(data) != {"resolution"}:
+        raise NorthstarError(
+            "decision resolution input must contain exactly `resolution`"
+        )
+    resolution = data.get("resolution")
+    if not isinstance(resolution, str) or not resolution.strip():
+        raise NorthstarError("decision resolution must be a non-empty string")
+
+    task = load_task(repository, session_id)
+    decision = task.pending_decision
+    if decision is None:
+        if (
+            task.resolved_decisions
+            and task.resolved_decisions[-1].resolution == resolution
+            and task.resolved_decisions[-1].response_turn_id
+            == task.user_messages[-1].turn_id
+        ):
+            return task, False
+        raise NorthstarError("no Decision Packet is pending for this task")
+    if decision.response is None or decision.response_turn_id is None:
+        raise NorthstarError(
+            "cannot resolve the Decision Packet before the user's response is captured"
+        )
+
+    resolved = replace(decision, resolution=resolution)
+    events = task.events + (
+        {
+            "sequence": len(task.events) + 1,
+            "type": "decision_resolved",
+            "resolution": resolution,
+        },
+    )
+    updated = replace(
+        task,
+        version=TASK_VERSION,
+        pending_decision=None,
+        resolved_decisions=task.resolved_decisions + (resolved,),
+        phase=PHASE_AWAITING_INTENT,
+        evidence=None,
+        admission=None,
+        review_requested_fingerprint=None,
+        events=events,
+    )
+    _write_task(task_path(repository, session_id), updated)
+    return updated, True
+
+
+def render_decision_packet(packet: DecisionPacket) -> str:
+    options = "\n".join(f"- {option}" for option in packet.options)
+    return (
+        "Decision\n\n"
+        f"{packet.decision}\n\n"
+        "Why it matters\n\n"
+        f"{packet.why_it_matters}\n\n"
+        "Options\n\n"
+        f"{options}\n\n"
+        "Recommendation\n\n"
+        f"{packet.recommendation}\n\n"
+        "Why this belongs to the human\n\n"
+        f"{packet.why_this_belongs_to_human}"
+    )
+
+
+def decision_packet_is_visible(packet: DecisionPacket, message: str) -> bool:
+    required = (
+        "Decision",
+        "Why it matters",
+        "Options",
+        "Recommendation",
+        "Why this belongs to the human",
+        packet.decision,
+        packet.why_it_matters,
+        *packet.options,
+        packet.recommendation,
+        packet.why_this_belongs_to_human,
+    )
+    return all(value in message for value in required)
+
+
 def store_evidence(
     repository: Repository, *, session_id: str, evidence: Evidence
 ) -> Task:
@@ -339,6 +577,10 @@ def store_evidence(
     task = load_task(repository, session_id)
     if not task.intent_is_current:
         raise NorthstarError("cannot collect completion evidence before intent is current")
+    if task.pending_decision is not None:
+        raise NorthstarError(
+            "cannot collect completion evidence while a Decision Packet is pending"
+        )
     events = task.events + (
         {
             "sequence": len(task.events) + 1,
@@ -557,6 +799,74 @@ def parse_intent(data: dict[str, Any], label: str) -> Intent:
     )
 
 
+def parse_decision_packet(data: dict[str, Any], label: str) -> DecisionPacket:
+    if not isinstance(data, dict) or set(data) != set(DECISION_PACKET_FIELDS):
+        raise NorthstarError(
+            f"{label} must contain exactly: " + ", ".join(DECISION_PACKET_FIELDS)
+        )
+    for field in (
+        "decision",
+        "why_it_matters",
+        "recommendation",
+        "why_this_belongs_to_human",
+    ):
+        if not isinstance(data[field], str) or not data[field].strip():
+            raise NorthstarError(f"{label}.{field} must be a non-empty string")
+    options = data["options"]
+    if (
+        not isinstance(options, list)
+        or len(options) < 2
+        or any(not isinstance(option, str) or not option.strip() for option in options)
+    ):
+        raise NorthstarError(
+            f"{label}.options must contain at least two non-empty strings"
+        )
+    return DecisionPacket(
+        decision=data["decision"],
+        why_it_matters=data["why_it_matters"],
+        options=tuple(options),
+        recommendation=data["recommendation"],
+        why_this_belongs_to_human=data["why_this_belongs_to_human"],
+    )
+
+
+def _parse_decision(data: Any, label: str) -> Decision:
+    if not isinstance(data, dict) or set(data) != {
+        "packet",
+        "response",
+        "resolution",
+    }:
+        raise NorthstarError(f"{label} is malformed")
+    packet = parse_decision_packet(data["packet"], f"{label}.packet")
+    raw_response = data["response"]
+    response_turn_id: str | None = None
+    response: str | None = None
+    if raw_response is not None:
+        if not isinstance(raw_response, dict) or set(raw_response) != {
+            "turn_id",
+            "prompt",
+        }:
+            raise NorthstarError(f"{label}.response is malformed")
+        response_turn_id = raw_response["turn_id"]
+        _validate_identifier(response_turn_id, f"{label}.response.turn_id")
+        response = raw_response["prompt"]
+        if not isinstance(response, str):
+            raise NorthstarError(f"{label}.response.prompt must be a string")
+    resolution = data["resolution"]
+    if resolution is not None and (
+        not isinstance(resolution, str) or not resolution.strip()
+    ):
+        raise NorthstarError(f"{label}.resolution must be null or non-empty")
+    if resolution is not None and response is None:
+        raise NorthstarError(f"{label} cannot have a resolution without a response")
+    return Decision(
+        packet=packet,
+        response_turn_id=response_turn_id,
+        response=response,
+        resolution=resolution,
+    )
+
+
 def _parse_untracked_file(data: Any, label: str) -> UntrackedFileEvidence:
     expected = {
         "path",
@@ -731,18 +1041,20 @@ def parse_task(data: dict[str, Any], path: Path) -> Task:
         "events",
     }
     version = data.get("version")
-    if isinstance(version, bool) or version not in {1, TASK_VERSION}:
+    if isinstance(version, bool) or version not in {1, 2, 3}:
         raise NorthstarError(
             f"unsupported Northstar task version {version!r} in {path}; "
-            f"this build supports versions 1 and {TASK_VERSION}"
+            "this build supports versions 1 through 3"
         )
     expected = base_fields
-    if version == TASK_VERSION:
+    if version >= 2:
         expected = base_fields | {
             "evidence",
             "admission",
             "review_requested_fingerprint",
         }
+    if version >= 3:
+        expected = expected | {"pending_decision", "resolved_decisions"}
     fields = set(data)
     if fields != expected:
         unknown = sorted(fields - expected)
@@ -801,10 +1113,36 @@ def parse_task(data: dict[str, Any], path: Path) -> Task:
     if (intent is None) != (intent_message_count == 0):
         raise NorthstarError(f"{path} intent and intent_message_count disagree")
 
+    pending_decision: Decision | None = None
+    resolved_decisions: tuple[Decision, ...] = ()
+    if version >= 3:
+        raw_pending = data["pending_decision"]
+        pending_decision = (
+            None
+            if raw_pending is None
+            else _parse_decision(raw_pending, f"{path} pending_decision")
+        )
+        if pending_decision is not None and pending_decision.resolution is not None:
+            raise NorthstarError(f"{path} pending decision is already resolved")
+        raw_resolved = data["resolved_decisions"]
+        if not isinstance(raw_resolved, list):
+            raise NorthstarError(f"{path} resolved_decisions must be an array")
+        resolved_decisions = tuple(
+            _parse_decision(item, f"{path} resolved_decisions[{index}]")
+            for index, item in enumerate(raw_resolved)
+        )
+        if any(
+            item.response is None or item.resolution is None
+            for item in resolved_decisions
+        ):
+            raise NorthstarError(
+                f"{path} resolved decisions must contain a response and resolution"
+            )
+
     evidence: Evidence | None = None
     admission: Admission | None = None
     review_requested_fingerprint: str | None = None
-    if version == TASK_VERSION:
+    if version >= 2:
         raw_evidence = data["evidence"]
         evidence = (
             None
@@ -840,7 +1178,13 @@ def parse_task(data: dict[str, Any], path: Path) -> Task:
                     f"{path} review request does not match its evidence"
                 )
 
-    if intent is None or intent_message_count != len(messages):
+    if pending_decision is not None:
+        expected_phase = (
+            PHASE_AWAITING_DECISION
+            if pending_decision.response is None
+            else PHASE_RESOLVING_DECISION
+        )
+    elif intent is None or intent_message_count != len(messages):
         expected_phase = PHASE_AWAITING_INTENT
     elif admission is not None:
         expected_phase = (
@@ -871,6 +1215,14 @@ def parse_task(data: dict[str, Any], path: Path) -> Task:
         message.turn_id for message in messages
     ]:
         raise NorthstarError(f"{path} user messages do not match its event history")
+    historical_resolved, historical_pending = _decisions_from_events(
+        events, tuple(messages), path
+    )
+    if (
+        historical_resolved != resolved_decisions
+        or historical_pending != pending_decision
+    ):
+        raise NorthstarError(f"{path} decisions do not match their event history")
     intent_events = [event for event in events if event["type"].startswith("intent_")]
     if intent is None and intent_events:
         raise NorthstarError(f"{path} has intent history without a current intent")
@@ -947,6 +1299,8 @@ def parse_task(data: dict[str, Any], path: Path) -> Task:
         user_messages=tuple(messages),
         intent=intent,
         intent_message_count=intent_message_count,
+        pending_decision=pending_decision,
+        resolved_decisions=resolved_decisions,
         phase=phase,
         evidence=evidence,
         admission=admission,
@@ -980,6 +1334,25 @@ def _parse_events(raw_events: Any, path: Path) -> tuple[dict[str, Any], ...]:
                     f"{path} has an invalid intent event message_count"
                 )
             parse_intent(event["intent"], f"{path} intent event")
+        elif event_type == "decision_opened":
+            expected = {"sequence", "type", "packet"}
+            if set(event) != expected:
+                raise NorthstarError(f"{path} has a malformed decision_opened event")
+            parse_decision_packet(event["packet"], f"{path} decision event")
+        elif event_type == "decision_response_recorded":
+            expected = {"sequence", "type", "turn_id"}
+            if set(event) != expected:
+                raise NorthstarError(
+                    f"{path} has a malformed decision_response_recorded event"
+                )
+            _validate_identifier(event["turn_id"], f"{path} event turn_id")
+        elif event_type == "decision_resolved":
+            expected = {"sequence", "type", "resolution"}
+            if set(event) != expected:
+                raise NorthstarError(f"{path} has a malformed decision_resolved event")
+            resolution = event["resolution"]
+            if not isinstance(resolution, str) or not resolution.strip():
+                raise NorthstarError(f"{path} has an invalid decision resolution")
         elif event_type == "evidence_collected":
             expected = {"sequence", "type", "fingerprint", "check_states"}
             if set(event) != expected:
@@ -1022,6 +1395,45 @@ def _parse_events(raw_events: Any, path: Path) -> tuple[dict[str, Any], ...]:
             raise NorthstarError(f"{path} contains unsupported event {event_type!r}")
         events.append(event)
     return tuple(events)
+
+
+def _decisions_from_events(
+    events: tuple[dict[str, Any], ...],
+    messages: tuple[UserMessage, ...],
+    path: Path,
+) -> tuple[tuple[Decision, ...], Decision | None]:
+    prompts = {message.turn_id: message.prompt for message in messages}
+    resolved: list[Decision] = []
+    pending: Decision | None = None
+    for event in events:
+        event_type = event["type"]
+        if event_type == "decision_opened":
+            if pending is not None:
+                raise NorthstarError(f"{path} opens a second active decision")
+            pending = Decision(
+                packet=parse_decision_packet(
+                    event["packet"], f"{path} decision event"
+                ),
+                response_turn_id=None,
+                response=None,
+                resolution=None,
+            )
+        elif event_type == "decision_response_recorded":
+            turn_id = event["turn_id"]
+            if pending is None or pending.response is not None or turn_id not in prompts:
+                raise NorthstarError(f"{path} has an invalid decision response event")
+            pending = replace(
+                pending,
+                response_turn_id=turn_id,
+                response=prompts[turn_id],
+            )
+        elif event_type == "decision_resolved":
+            if pending is None or pending.response is None:
+                raise NorthstarError(f"{path} resolves a decision without a response")
+            pending = replace(pending, resolution=event["resolution"])
+            resolved.append(pending)
+            pending = None
+    return tuple(resolved), pending
 
 
 def _validate_identifier(value: Any, label: str) -> None:

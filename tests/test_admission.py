@@ -24,7 +24,9 @@ from northstar.tasks import (
     CHECK_CONFIRMED_SUCCESS,
     CHECK_NOT_VERIFIED,
     load_task,
+    open_decision,
     record_intent,
+    resolve_decision,
 )
 
 
@@ -231,6 +233,80 @@ class StopAdmissionTests(AdmissionTestCase):
         final = load_task(self.repository, "session-1")
         self.assertEqual(final.admission.status, ADMISSION_ADMITTED)
         self.assertEqual(len(final.user_messages), 1)
+
+    def test_diff_that_conflicts_with_resolved_decision_is_withheld(self) -> None:
+        self.start_task()
+        open_decision(
+            self.repository,
+            session_id="session-1",
+            data={
+                "decision": "What should cancelling an occurrence affect?",
+                "why_it_matters": "This determines user-visible data behavior.",
+                "options": [
+                    "Only the selected occurrence",
+                    "The selected and all future occurrences",
+                ],
+                "recommendation": "Only the selected occurrence.",
+                "why_this_belongs_to_human": (
+                    "The repository does not establish the intended semantics."
+                ),
+            },
+        )
+        handle_hook(
+            "UserPromptSubmit",
+            self.payload(
+                "UserPromptSubmit",
+                turn_id="turn-2",
+                prompt="Only the selected occurrence.",
+            ),
+        )
+        resolve_decision(
+            self.repository,
+            session_id="session-1",
+            data={
+                "resolution": "Cancellation affects only the selected occurrence."
+            },
+        )
+        record_intent(
+            self.repository,
+            session_id="session-1",
+            data={
+                "goal": "Implement weekly recurring bookings",
+                "explicit_constraints": ["Preserve cancellation behavior"],
+                "explicit_non_goals": ["Monthly recurrence"],
+                "unresolved_product_uncertainty": [],
+            },
+        )
+        (self.root / "feature.txt").write_text(
+            "cancelling deletes this and every future occurrence\n",
+            encoding="utf-8",
+        )
+
+        review = self.stop(active=False)
+
+        self.assertIn("resolved_decisions", review["reason"])
+        self.assertIn("Only the selected occurrence.", review["reason"])
+        self.assertIn(
+            "Cancellation affects only the selected occurrence.", review["reason"]
+        )
+        self.assertIn("consistency with every resolved", review["reason"])
+        task = load_task(self.repository, "session-1")
+        assert task.evidence is not None
+        record_agent_admission(
+            self.repository,
+            session_id="session-1",
+            data={
+                "fingerprint": task.evidence.fingerprint,
+                "status": ADMISSION_WITHHELD,
+                "reasons": [
+                    "The diff applies cancellation to future occurrences, contrary "
+                    "to the resolved decision."
+                ],
+            },
+        )
+
+        withheld = load_task(self.repository, "session-1")
+        self.assertEqual(withheld.admission.status, ADMISSION_WITHHELD)
 
     def test_edit_after_admission_makes_review_stale(self) -> None:
         self.start_task()

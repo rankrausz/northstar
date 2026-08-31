@@ -16,7 +16,10 @@ from northstar.tasks import (
     NorthstarError,
     load_active_task,
     load_task,
+    open_decision,
     record_intent,
+    render_decision_packet,
+    resolve_decision,
     task_path,
 )
 
@@ -63,6 +66,21 @@ class HookTests(unittest.TestCase):
             "explicit_constraints": ["Preserve cancellation behavior"],
             "explicit_non_goals": [],
             "unresolved_product_uncertainty": [],
+        }
+
+    @staticmethod
+    def decision_packet() -> dict[str, object]:
+        return {
+            "decision": "Should cancellation affect one occurrence or the series?",
+            "why_it_matters": "The choice changes visible product behavior.",
+            "options": [
+                "Cancel one occurrence",
+                "Cancel this and future occurrences",
+            ],
+            "recommendation": "Cancel one occurrence.",
+            "why_this_belongs_to_human": (
+                "Existing behavior does not establish the new series semantics."
+            ),
         }
 
     def admit_clean_task(self) -> None:
@@ -118,6 +136,8 @@ class HookTests(unittest.TestCase):
         self.assertIn("northstar task intent --session-id session-1", context)
         for field in self.intent():
             self.assertIn(field, context)
+        self.assertIn("northstar decision open --session-id session-1", context)
+        self.assertIn("why_this_belongs_to_human", context)
 
     def test_edit_is_denied_until_intent_is_current_then_allowed(self) -> None:
         handle_hook(
@@ -181,6 +201,129 @@ class HookTests(unittest.TestCase):
 
         self.assertEqual(group["matcher"], "Edit|Write")
         self.assertNotIn("Bash", group["matcher"])
+
+    def test_complete_pending_decision_packet_is_a_pause_not_completion(self) -> None:
+        handle_hook(
+            "UserPromptSubmit",
+            self.payload(
+                "UserPromptSubmit", turn_id="turn-1", prompt="Implement feature"
+            ),
+        )
+        repository = initialize_repository(self.root)
+        record_intent(repository, session_id="session-1", data=self.intent())
+        task, _ = open_decision(
+            repository,
+            session_id="session-1",
+            data=self.decision_packet(),
+        )
+        assert task.pending_decision is not None
+
+        response = handle_hook(
+            "Stop",
+            self.payload(
+                "Stop",
+                turn_id="turn-1",
+                stop_hook_active=False,
+                last_assistant_message=render_decision_packet(
+                    task.pending_decision.packet
+                ),
+            ),
+        )
+
+        self.assertEqual(response, {})
+        paused = load_task(repository, "session-1")
+        self.assertIsNotNone(paused.pending_decision)
+        self.assertIsNone(paused.evidence)
+        self.assertIsNone(paused.admission)
+
+    def test_incomplete_decision_pause_is_replaced_with_complete_packet(self) -> None:
+        handle_hook(
+            "UserPromptSubmit",
+            self.payload(
+                "UserPromptSubmit", turn_id="turn-1", prompt="Implement feature"
+            ),
+        )
+        repository = initialize_repository(self.root)
+        record_intent(repository, session_id="session-1", data=self.intent())
+        open_decision(
+            repository,
+            session_id="session-1",
+            data=self.decision_packet(),
+        )
+
+        response = handle_hook(
+            "Stop",
+            self.payload(
+                "Stop",
+                turn_id="turn-1",
+                stop_hook_active=False,
+                last_assistant_message="Which option do you want?",
+            ),
+        )
+
+        self.assertEqual(response["decision"], "block")
+        self.assertIn("Why this belongs to the human", response["reason"])
+        self.assertIn("Cancel one occurrence", response["reason"])
+        self.assertIsNone(load_task(repository, "session-1").evidence)
+
+    def test_decision_reply_resumes_same_task_after_resolution_and_intent(self) -> None:
+        handle_hook(
+            "UserPromptSubmit",
+            self.payload(
+                "UserPromptSubmit", turn_id="turn-1", prompt="Implement feature"
+            ),
+        )
+        repository = initialize_repository(self.root)
+        record_intent(repository, session_id="session-1", data=self.intent())
+        open_decision(
+            repository,
+            session_id="session-1",
+            data=self.decision_packet(),
+        )
+
+        output = handle_hook(
+            "UserPromptSubmit",
+            self.payload(
+                "UserPromptSubmit",
+                turn_id="turn-2",
+                prompt="Cancel only the selected occurrence.",
+            ),
+        )
+
+        task = load_task(repository, "session-1")
+        self.assertEqual(task.session_id, "session-1")
+        self.assertEqual(len(task.user_messages), 2)
+        assert task.pending_decision is not None
+        self.assertEqual(
+            task.pending_decision.response,
+            "Cancel only the selected occurrence.",
+        )
+        context = output["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("northstar decision resolve --session-id session-1", context)
+        pre_tool = self.payload(
+            "PreToolUse",
+            turn_id="turn-2",
+            tool_name="apply_patch",
+            tool_use_id="call-2",
+            tool_input={"command": "*** Begin Patch"},
+        )
+        denied = handle_hook("PreToolUse", pre_tool)
+        self.assertEqual(
+            denied["hookSpecificOutput"]["permissionDecision"], "deny"
+        )
+
+        resolve_decision(
+            repository,
+            session_id="session-1",
+            data={
+                "resolution": "Cancellation affects only the selected occurrence."
+            },
+        )
+        record_intent(repository, session_id="session-1", data=self.intent())
+
+        self.assertEqual(handle_hook("PreToolUse", pre_tool), {})
+        resumed = load_task(repository, "session-1")
+        self.assertEqual(len(resumed.resolved_decisions), 1)
 
     def test_new_session_retires_current_admitted_task_and_starts_cleanly(
         self,

@@ -26,8 +26,10 @@ from northstar.tasks import (
     ADMISSION_ADMITTED,
     ADMISSION_WITHHELD,
     archive_completed_task,
+    decision_packet_is_visible,
     load_active_task,
     load_task,
+    render_decision_packet,
     start_or_update_task,
 )
 
@@ -113,6 +115,12 @@ def _handle_prompt(
         prompt=prompt,
     )
     command = f"northstar task intent --session-id {shlex.quote(task.session_id)}"
+    decision_command = (
+        "northstar decision open --session-id " + shlex.quote(task.session_id)
+    )
+    resolution_command = (
+        "northstar decision resolve --session-id " + shlex.quote(task.session_id)
+    )
     if created:
         context = (
             "Northstar is managing this task. Preserve the original user prompt as "
@@ -121,7 +129,24 @@ def _handle_prompt(
             "`explicit_constraints` (array), `explicit_non_goals` (array), and "
             "`unresolved_product_uncertainty` (array). Keep the projection sparse: do "
             "not promote inferred preferences or implementation choices into explicit "
-            "requirements. Resolve ordinary engineering choices autonomously."
+            "requirements. Resolve ordinary engineering choices autonomously. Pause "
+            "only for a consequential choice that remains human-owned after repository "
+            "evidence and ordinary judgment are exhausted: user-visible behavior, "
+            "security or privacy, durable data semantics, a public interface, meaningful "
+            "cost or scope, difficult-to-reverse architecture, or an explicit product "
+            "principle. Before asking, send one complete JSON Decision Packet to "
+            f"`{decision_command}` with exactly "
+            "`decision`, `why_it_matters`, `options`, `recommendation`, and "
+            "`why_this_belongs_to_human`, then present the rendered packet to the user."
+        )
+    elif task.pending_decision is not None and task.pending_decision.response is not None:
+        context = (
+            "Northstar retained this message verbatim as the response to the pending "
+            "Decision Packet in the same task. Interpret the response, then send one "
+            f"JSON object to `{resolution_command}` on stdin with exactly `resolution` "
+            "(a non-empty string). Next, update the current sparse intent with "
+            f"`{command}` if the decision changes it, or re-record the unchanged intent. "
+            "Both records are required before the next file edit."
         )
     else:
         context = (
@@ -143,9 +168,32 @@ def _handle_pre_tool(
     repository: Repository, data: dict[str, Any]
 ) -> dict[str, Any]:
     task = load_task(repository, data["session_id"])
-    if task.intent_is_current:
+    if task.intent_is_current and task.pending_decision is None:
         return {}
     command = f"northstar task intent --session-id {shlex.quote(task.session_id)}"
+    if task.pending_decision is not None:
+        if task.pending_decision.response is None:
+            reason = (
+                "Northstar blocked this file edit because a Decision Packet is awaiting "
+                "the user's response. Pause with the complete registered packet."
+            )
+        else:
+            resolution_command = (
+                "northstar decision resolve --session-id "
+                + shlex.quote(task.session_id)
+            )
+            reason = (
+                "Northstar blocked this file edit because the retained decision response "
+                f"has not been resolved. Record it with `{resolution_command}`, then "
+                f"record the current sparse intent with `{command}`."
+            )
+        return {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": reason,
+            }
+        }
     return {
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
@@ -173,6 +221,34 @@ def _handle_stop(
         )
 
     task = load_task(repository, data["session_id"])
+    pending_decision = task.pending_decision
+    if pending_decision is not None:
+        if pending_decision.response is not None:
+            command = (
+                "northstar decision resolve --session-id "
+                + shlex.quote(task.session_id)
+            )
+            return {
+                "decision": "block",
+                "reason": (
+                    "Northstar retained the user's decision response, but no resolution "
+                    f"was recorded. Send `{{\"resolution\": \"...\"}}` to `{command}` "
+                    "on stdin, refresh sparse intent, and continue the task."
+                ),
+            }
+        if proposed_message is not None and decision_packet_is_visible(
+            pending_decision.packet, proposed_message
+        ):
+            return {}
+        return {
+            "decision": "block",
+            "reason": (
+                "Northstar recognizes this as a decision pause, but the proposed response "
+                "does not contain the complete registered Decision Packet. Present this "
+                "packet to the user without attempting completion:\n\n"
+                + render_decision_packet(pending_decision.packet)
+            ),
+        }
     current = snapshot_repository(repository, task.starting_commit)
     admission = task.admission
     if (

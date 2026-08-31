@@ -255,6 +255,8 @@ def deterministic_blockers(task: Task) -> tuple[str, ...]:
             "unresolved product uncertainty remains: "
             + "; ".join(task.intent.unresolved_product_uncertainty)
         )
+    if task.pending_decision is not None:
+        reasons.append("a human-owned decision is still pending resolution")
     if task.evidence is not None:
         for check in task.evidence.checks:
             if check.state != CHECK_CONFIRMED_SUCCESS:
@@ -349,7 +351,9 @@ def render_admission_request(task: Task) -> str:
         "original_prompt": task.original_prompt,
         "user_messages": [message.to_dict() for message in task.user_messages],
         "intent": task.intent.to_dict(),
-        "resolved_decisions": [],
+        "resolved_decisions": [
+            decision.to_dict() for decision in task.resolved_decisions
+        ],
         "starting_commit": task.starting_commit,
         "repository_fingerprint": evidence.fingerprint,
         "tracked_diff": evidence.tracked_diff,
@@ -364,8 +368,9 @@ def render_admission_request(task: Task) -> str:
     return (
         "Northstar withheld completion pending semantic admission. Review the packet "
         "against only these V0 questions: goal and explicit constraints; explicit "
-        "non-goals or unexpected scope; unapproved human-owned decisions; sufficiency "
-        "and success of configured checks; and obvious local quality regressions.\n\n"
+        "non-goals or unexpected scope; consistency with every resolved task-local "
+        "decision and no unapproved human-owned decisions; sufficiency and success of "
+        "configured checks; and obvious local quality regressions.\n\n"
         "<northstar_admission_packet>\n"
         + json.dumps(packet, indent=2, ensure_ascii=False)
         + "\n</northstar_admission_packet>\n\n"

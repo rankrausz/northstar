@@ -23,11 +23,16 @@ from northstar.tasks import (
     CHECK_NOT_VERIFIED,
     PHASE_ADMITTED,
     PHASE_AWAITING_ADMISSION,
+    PHASE_AWAITING_DECISION,
     PHASE_AWAITING_INTENT,
     PHASE_EXECUTING,
+    PHASE_RESOLVING_DECISION,
     PHASE_WITHHELD,
     load_active_task,
+    open_decision,
     record_intent,
+    render_decision_packet,
+    resolve_decision,
 )
 
 
@@ -49,6 +54,21 @@ def build_parser() -> argparse.ArgumentParser:
         "intent", help="record the task's sparse intent from JSON on stdin"
     )
     intent_parser.add_argument("--session-id", required=True)
+
+    decision_parser = subparsers.add_parser(
+        "decision", help="manage a task-local human-owned decision"
+    )
+    decision_subparsers = decision_parser.add_subparsers(
+        dest="decision_command", required=True
+    )
+    open_parser = decision_subparsers.add_parser(
+        "open", help="register a Decision Packet from JSON on stdin"
+    )
+    open_parser.add_argument("--session-id", required=True)
+    resolve_parser = decision_subparsers.add_parser(
+        "resolve", help="record the interpreted decision response from JSON on stdin"
+    )
+    resolve_parser.add_argument("--session-id", required=True)
 
     admission_parser = subparsers.add_parser(
         "admission", help="record the current completion admission"
@@ -78,6 +98,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _status()
         if arguments.command == "task" and arguments.task_command == "intent":
             return _task_intent(arguments.session_id)
+        if arguments.command == "decision":
+            if arguments.decision_command == "open":
+                return _decision_open(arguments.session_id)
+            if arguments.decision_command == "resolve":
+                return _decision_resolve(arguments.session_id)
         if (
             arguments.command == "admission"
             and arguments.admission_command == "record"
@@ -132,7 +157,13 @@ def _status() -> int:
             and task.admission.fingerprint == current.fingerprint
         )
         review_current = task.review_requested_fingerprint == current.fingerprint
-        if not task.intent_is_current:
+        if task.pending_decision is not None:
+            effective_phase = (
+                PHASE_AWAITING_DECISION
+                if task.pending_decision.response is None
+                else PHASE_RESOLVING_DECISION
+            )
+        elif not task.intent_is_current:
             effective_phase = PHASE_AWAITING_INTENT
         elif admission_current and task.admission is not None:
             effective_phase = (
@@ -172,6 +203,26 @@ def _status() -> int:
             )
         else:
             print("Admission: not recorded")
+        if task.pending_decision is not None:
+            print("Pending Decision Packet:")
+            for line in render_decision_packet(task.pending_decision.packet).splitlines():
+                print(f"  {line}")
+            if task.pending_decision.response is None:
+                print("Decision response: awaiting user")
+            else:
+                print(
+                    "Decision response: "
+                    + json.dumps(task.pending_decision.response, ensure_ascii=False)
+                )
+        if task.resolved_decisions:
+            print("Resolved decisions:")
+            for index, decision in enumerate(task.resolved_decisions, start=1):
+                print(f"  {index}. {decision.packet.decision}")
+                print(
+                    "     User response: "
+                    + json.dumps(decision.response, ensure_ascii=False)
+                )
+                print(f"     Resolution: {decision.resolution}")
         if task.admission is not None:
             print("Admission reasons:")
             for reason in task.admission.reasons:
@@ -206,6 +257,43 @@ def _task_intent(session_id: str) -> int:
     action = "Recorded" if changed else "Intent already current for"
     print(f"{action} Northstar task {task.session_id}.")
     return 0
+
+
+def _decision_open(session_id: str) -> int:
+    data = _read_json_input("Decision Packet")
+    repository, _ = status(Path.cwd())
+    task, changed = open_decision(
+        repository, session_id=session_id, data=data
+    )
+    decision = task.pending_decision
+    if decision is None:
+        raise NorthstarError("Decision Packet was not persisted")
+    action = "Registered" if changed else "Decision Packet already pending for"
+    print(f"{action} Northstar task {task.session_id}.")
+    print()
+    print(render_decision_packet(decision.packet))
+    return 0
+
+
+def _decision_resolve(session_id: str) -> int:
+    data = _read_json_input("decision resolution")
+    repository, _ = status(Path.cwd())
+    task, changed = resolve_decision(
+        repository, session_id=session_id, data=data
+    )
+    action = "Recorded" if changed else "Decision resolution already current for"
+    print(f"{action} Northstar task {task.session_id}.")
+    return 0
+
+
+def _read_json_input(label: str) -> dict[str, object]:
+    try:
+        data = json.load(sys.stdin)
+    except (UnicodeError, json.JSONDecodeError) as error:
+        raise NorthstarError(f"{label} input is not valid JSON: {error}") from error
+    if not isinstance(data, dict):
+        raise NorthstarError(f"{label} input must be a JSON object")
+    return data
 
 
 def _admission_record(session_id: str) -> int:
