@@ -1,0 +1,151 @@
+from __future__ import annotations
+
+import io
+import json
+import subprocess
+import tempfile
+import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+from northstar.cli import main
+from northstar.core import CONFIG_RELATIVE_PATH, initialize, status
+from northstar.tasks import start_or_update_task
+
+
+class CliTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.git("init", "--quiet")
+        self.git("config", "user.email", "northstar@example.test")
+        self.git("config", "user.name", "Northstar Tests")
+        (self.root / "README.md").write_text("fixture\n", encoding="utf-8")
+        self.git("add", "README.md")
+        self.git("commit", "--quiet", "-m", "Initial commit")
+
+    def git(self, *arguments: str) -> None:
+        subprocess.run(
+            ["git", *arguments],
+            cwd=self.root,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            check=True,
+        )
+
+    def test_init_and_status_output(self) -> None:
+        output = io.StringIO()
+        with (
+            mock.patch("northstar.cli.Path.cwd", return_value=self.root),
+            mock.patch("northstar.core._verify_codex"),
+            redirect_stdout(output),
+        ):
+            exit_code = main(["init"])
+
+        self.assertEqual(exit_code, 0)
+        self.assertIn("Initialized Northstar", output.getvalue())
+        self.assertIn("Verification checks: none configured.", output.getvalue())
+        self.assertIn("run /hooks", output.getvalue())
+
+        (self.root / CONFIG_RELATIVE_PATH).write_text(
+            json.dumps(
+                {
+                    "version": 1,
+                    "checks": [
+                        {
+                            "command": ["python3", "-m", "unittest"],
+                            "timeout_seconds": 60,
+                        }
+                    ],
+                }
+            ),
+            encoding="utf-8",
+        )
+        output = io.StringIO()
+        with (
+            mock.patch("northstar.cli.Path.cwd", return_value=self.root),
+            redirect_stdout(output),
+        ):
+            exit_code = main(["status"])
+
+        self.assertEqual(exit_code, 0)
+        self.assertIn("Task: not started", output.getvalue())
+        self.assertIn("python3 -m unittest (timeout: 60s)", output.getvalue())
+
+    def test_expected_error_is_concise(self) -> None:
+        errors = io.StringIO()
+        with (
+            mock.patch("northstar.cli.Path.cwd", return_value=self.root),
+            redirect_stderr(errors),
+        ):
+            exit_code = main(["status"])
+
+        self.assertEqual(exit_code, 1)
+        self.assertIn("northstar: error:", errors.getvalue())
+        self.assertIn("not initialized", errors.getvalue())
+
+    def test_second_init_reports_already_initialized(self) -> None:
+        with mock.patch("northstar.core._verify_codex"):
+            initialize(self.root)
+        output = io.StringIO()
+        with (
+            mock.patch("northstar.cli.Path.cwd", return_value=self.root),
+            mock.patch("northstar.core._verify_codex"),
+            redirect_stdout(output),
+        ):
+            exit_code = main(["init"])
+
+        self.assertEqual(exit_code, 0)
+        self.assertIn("already initialized", output.getvalue())
+
+    def test_records_intent_and_status_shows_active_task(self) -> None:
+        with mock.patch("northstar.core._verify_codex"):
+            initialize(self.root)
+        self.git("add", ".codex/hooks.json", ".northstar/config.json")
+        self.git("commit", "--quiet", "-m", "Initialize Northstar")
+        repository, _ = status(self.root)
+        start_or_update_task(
+            repository,
+            session_id="session-1",
+            turn_id="turn-1",
+            prompt="Implement recurring bookings",
+        )
+        intent = {
+            "goal": "Implement recurring bookings",
+            "explicit_constraints": ["Preserve cancellation behavior"],
+            "explicit_non_goals": [],
+            "unresolved_product_uncertainty": [],
+        }
+        output = io.StringIO()
+        with (
+            mock.patch("northstar.cli.Path.cwd", return_value=self.root),
+            mock.patch("northstar.cli.sys.stdin", io.StringIO(json.dumps(intent))),
+            redirect_stdout(output),
+        ):
+            exit_code = main(
+                ["task", "intent", "--session-id", "session-1"]
+            )
+
+        self.assertEqual(exit_code, 0)
+        self.assertIn("Recorded Northstar task session-1", output.getvalue())
+
+        output = io.StringIO()
+        with (
+            mock.patch("northstar.cli.Path.cwd", return_value=self.root),
+            redirect_stdout(output),
+        ):
+            exit_code = main(["status"])
+
+        self.assertEqual(exit_code, 0)
+        self.assertIn("Task: active", output.getvalue())
+        self.assertIn("Phase: executing", output.getvalue())
+        self.assertIn(
+            'Original prompt: "Implement recurring bookings"', output.getvalue()
+        )
+        self.assertIn('goal: "Implement recurring bookings"', output.getvalue())
+
+
+if __name__ == "__main__":
+    unittest.main()

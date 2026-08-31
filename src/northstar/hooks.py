@@ -1,0 +1,123 @@
+"""Codex lifecycle hook handlers for Northstar V0."""
+
+from __future__ import annotations
+
+import json
+import shlex
+from pathlib import Path
+from typing import Any
+
+from northstar.core import NorthstarError, Repository, status
+from northstar.tasks import load_task, start_or_update_task
+
+
+def parse_hook_input(raw_input: bytes, expected_event: str) -> dict[str, Any]:
+    try:
+        data = json.loads(raw_input)
+    except (UnicodeError, json.JSONDecodeError) as error:
+        raise NorthstarError(f"hook input is not valid JSON: {error}") from error
+    if not isinstance(data, dict):
+        raise NorthstarError("hook input must be a JSON object")
+    if data.get("hook_event_name") != expected_event:
+        raise NorthstarError(
+            f"hook input event must be {expected_event!r}, got "
+            f"{data.get('hook_event_name')!r}"
+        )
+    for field in ("session_id", "cwd"):
+        value = data.get(field)
+        if not isinstance(value, str) or not value:
+            raise NorthstarError(f"hook field `{field}` must be a non-empty string")
+    return data
+
+
+def handle_hook(event: str, raw_input: bytes) -> dict[str, Any]:
+    data = parse_hook_input(raw_input, event)
+    repository, _ = status(Path(data["cwd"]))
+
+    if event == "UserPromptSubmit":
+        return _handle_prompt(repository, data)
+    if event == "PreToolUse":
+        return _handle_pre_tool(repository, data)
+    if event == "Stop":
+        # Slice 3 will turn this into the completion admission boundary.
+        return {}
+    raise NorthstarError(f"unsupported Northstar hook event {event!r}")
+
+
+def hook_failure(event: str, error: Exception) -> dict[str, Any]:
+    reason = f"Northstar could not safely handle {event}: {error}"
+    if event == "PreToolUse":
+        return {
+            "hookSpecificOutput": {
+                "hookEventName": "PreToolUse",
+                "permissionDecision": "deny",
+                "permissionDecisionReason": reason,
+            }
+        }
+    if event == "UserPromptSubmit":
+        return {"decision": "block", "reason": reason}
+    return {"systemMessage": reason}
+
+
+def _handle_prompt(
+    repository: Repository, data: dict[str, Any]
+) -> dict[str, Any]:
+    turn_id = data.get("turn_id")
+    prompt = data.get("prompt")
+    if not isinstance(turn_id, str) or not turn_id:
+        raise NorthstarError("hook field `turn_id` must be a non-empty string")
+    if not isinstance(prompt, str):
+        raise NorthstarError("hook field `prompt` must be a string")
+
+    task, created = start_or_update_task(
+        repository,
+        session_id=data["session_id"],
+        turn_id=turn_id,
+        prompt=prompt,
+    )
+    command = f"northstar task intent --session-id {shlex.quote(task.session_id)}"
+    if created:
+        context = (
+            "Northstar is managing this task. Preserve the original user prompt as "
+            "authoritative. Investigate freely, but before any file edit send one JSON "
+            f"object to `{command}` on stdin with exactly: `goal` (string), "
+            "`explicit_constraints` (array), `explicit_non_goals` (array), and "
+            "`unresolved_product_uncertainty` (array). Keep the projection sparse: do "
+            "not promote inferred preferences or implementation choices into explicit "
+            "requirements. Resolve ordinary engineering choices autonomously."
+        )
+    else:
+        context = (
+            "Northstar retained this user message verbatim. Before the next file edit, "
+            f"send the current four-field sparse intent to `{command}` on stdin. Apply "
+            "explicit scope or constraint changes without rewriting the original "
+            "prompt or earlier message history; otherwise re-record the unchanged "
+            "intent."
+        )
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "UserPromptSubmit",
+            "additionalContext": context,
+        }
+    }
+
+
+def _handle_pre_tool(
+    repository: Repository, data: dict[str, Any]
+) -> dict[str, Any]:
+    task = load_task(repository, data["session_id"])
+    if task.intent_is_current:
+        return {}
+    command = f"northstar task intent --session-id {shlex.quote(task.session_id)}"
+    return {
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": (
+                "Northstar blocked this file edit because the sparse intent is missing "
+                "or does not include the latest user message. Record it with "
+                f"`{command}` using exactly the four V0 intent fields, then retry "
+                "the edit."
+            ),
+        }
+    }
