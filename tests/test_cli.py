@@ -22,6 +22,7 @@ from northstar.tasks import (
     load_task,
     record_intent,
     start_or_update_task,
+    task_path,
 )
 
 
@@ -182,6 +183,56 @@ class CliTests(unittest.TestCase):
         self.assertIn("Lightweight sessions: 1", output.getvalue())
         self.assertIn(
             'read-only-session: "What should happen next?"', output.getvalue()
+        )
+
+    def test_status_reports_a_malformed_record_without_hiding_healthy_sessions(
+        self,
+    ) -> None:
+        with mock.patch("northstar.core._verify_codex"):
+            initialize(self.root)
+        self.git("add", ".codex/hooks.json", ".northstar/config.json")
+        self.git("commit", "--quiet", "-m", "Initialize Northstar")
+        repository, _ = status(self.root)
+        start_or_update_task(
+            repository,
+            session_id="damaged-session",
+            turn_id="turn-1",
+            prompt="Damaged prompt",
+        )
+        start_or_update_task(
+            repository,
+            session_id="healthy-session",
+            turn_id="turn-2",
+            prompt="Healthy prompt",
+        )
+        damaged_path = task_path(repository, "damaged-session")
+        damaged = json.loads(damaged_path.read_text(encoding="utf-8"))
+        damaged["future_field"] = True
+        damaged_path.write_text(json.dumps(damaged), encoding="utf-8")
+
+        output = io.StringIO()
+        with (
+            mock.patch("northstar.cli.Path.cwd", return_value=self.root),
+            redirect_stdout(output),
+        ):
+            exit_code = main(["status"])
+
+        self.assertEqual(exit_code, 0)
+        self.assertIn("Lightweight sessions: 1", output.getvalue())
+        self.assertIn('healthy-session: "Healthy prompt"', output.getvalue())
+        self.assertIn("Malformed task records: 1", output.getvalue())
+        self.assertIn("damaged-session: malformed task state", output.getvalue())
+
+        with (
+            mock.patch("northstar.cli.Path.cwd", return_value=self.root),
+            redirect_stdout(io.StringIO()),
+        ):
+            self.assertEqual(main(["off"]), 0)
+            self.assertEqual(main(["on"]), 0)
+        self.assertFalse(damaged_path.exists())
+        self.assertEqual(
+            len(tuple((self.root / BYPASSED_TASKS_RELATIVE_PATH).glob("*.json"))),
+            2,
         )
 
     def test_off_and_on_toggle_hooks_without_dirtying_tracked_files(self) -> None:

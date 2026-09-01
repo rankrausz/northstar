@@ -12,7 +12,13 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from typing import Any
 
-from northstar.core import Check, Config, NorthstarError, Repository
+from northstar.core import (
+    Check,
+    Config,
+    NorthstarError,
+    Repository,
+    locked_repository_operation,
+)
 from northstar.tasks import (
     ADMISSION_ADMITTED,
     ADMISSION_WITHHELD,
@@ -206,6 +212,7 @@ def run_check(repository: Repository, check: Check) -> CheckEvidence:
     )
 
 
+@locked_repository_operation
 def collect_evidence(
     repository: Repository,
     config: Config,
@@ -266,6 +273,7 @@ def deterministic_blockers(task: Task) -> tuple[str, ...]:
     return tuple(reasons)
 
 
+@locked_repository_operation
 def record_agent_admission(
     repository: Repository, *, session_id: str, data: dict[str, Any]
 ) -> Task:
@@ -323,6 +331,7 @@ def record_agent_admission(
     )
 
 
+@locked_repository_operation
 def record_withheld(
     repository: Repository,
     *,

@@ -11,11 +11,15 @@ from typing import Sequence
 from northstar import __version__
 from northstar.admission import record_agent_admission, snapshot_repository
 from northstar.core import (
+    Config,
     NORTHSTAR_HOOK_GROUPS,
     NorthstarError,
+    Repository,
     format_checks,
     initialize,
     northstar_is_enabled,
+    locked_repository_operation,
+    repository_lock,
     set_northstar_enabled,
     status,
 )
@@ -23,6 +27,8 @@ from northstar.hooks import handle_hook, hook_failure
 from northstar.tasks import (
     ADMISSION_ADMITTED,
     CHECK_NOT_VERIFIED,
+    LIFECYCLE_IMPLEMENTATION,
+    LIFECYCLE_LIGHTWEIGHT,
     PHASE_ADMITTED,
     PHASE_AWAITING_ADMISSION,
     PHASE_AWAITING_DECISION,
@@ -30,10 +36,8 @@ from northstar.tasks import (
     PHASE_EXECUTING,
     PHASE_RESOLVING_DECISION,
     PHASE_WITHHELD,
-    archive_bypassed_task,
-    load_active_task,
-    load_lightweight_tasks,
-    load_tasks,
+    archive_all_bypassed_tasks,
+    inspect_tasks,
     open_decision,
     record_intent,
     render_decision_packet,
@@ -154,12 +158,32 @@ def _init() -> int:
 
 def _status() -> int:
     repository, config = status(Path.cwd())
+    return _render_status(repository, config)
+
+
+@locked_repository_operation
+def _render_status(repository: Repository, config: Config) -> int:
     print(f"Repository: {repository.root}")
     print(f"Configuration: version {config.version}")
     enabled = northstar_is_enabled(repository)
     print(f"Mode: {'on' if enabled else 'off'}")
-    task = load_active_task(repository)
-    lightweight_tasks = load_lightweight_tasks(repository)
+    inspection = inspect_tasks(repository)
+    implementation_tasks = tuple(
+        candidate
+        for candidate in inspection.tasks
+        if candidate.lifecycle == LIFECYCLE_IMPLEMENTATION
+    )
+    if len(implementation_tasks) > 1:
+        raise NorthstarError(
+            "multiple implementation tasks exist; Northstar supports one active "
+            "implementation task per working tree"
+        )
+    task = implementation_tasks[0] if implementation_tasks else None
+    lightweight_tasks = tuple(
+        candidate
+        for candidate in inspection.tasks
+        if candidate.lifecycle == LIFECYCLE_LIGHTWEIGHT
+    )
     if task is None:
         print("Task: not started")
     else:
@@ -253,6 +277,10 @@ def _status() -> int:
             f"  {lightweight.session_id}: "
             + json.dumps(lightweight.original_prompt, ensure_ascii=False)
         )
+    print(f"Malformed task records: {len(inspection.malformed)}")
+    for malformed in inspection.malformed:
+        label = malformed.declared_session_id or malformed.path.name
+        print(f"  {label}: {malformed.error}")
     checks = format_checks(config)
     if checks:
         print("Verification checks:")
@@ -265,20 +293,14 @@ def _status() -> int:
 
 def _set_mode(*, enabled: bool) -> int:
     repository, _ = status(Path.cwd())
-    if northstar_is_enabled(repository) == enabled:
+    changed, archived_sessions = _transition_mode(repository, enabled=enabled)
+    if not changed:
         print(
             f"Northstar is already {'on' if enabled else 'off'} "
             f"in {repository.root}."
         )
         return 0
 
-    archived_sessions: list[str] = []
-    if enabled:
-        for task in load_tasks(repository):
-            archive_bypassed_task(repository, session_id=task.session_id)
-            archived_sessions.append(task.session_id)
-
-    set_northstar_enabled(repository, enabled=enabled)
     print(f"Northstar is now {'on' if enabled else 'off'} in {repository.root}.")
     if enabled:
         if archived_sessions:
@@ -294,6 +316,19 @@ def _set_mode(*, enabled: bool) -> int:
     return 0
 
 
+@locked_repository_operation
+def _transition_mode(
+    repository: Repository, *, enabled: bool
+) -> tuple[bool, tuple[str, ...]]:
+    if northstar_is_enabled(repository) == enabled:
+        return False, ()
+    archived_sessions = (
+        archive_all_bypassed_tasks(repository) if enabled else ()
+    )
+    set_northstar_enabled(repository, enabled=enabled)
+    return True, archived_sessions
+
+
 def _task_intent(session_id: str) -> int:
     try:
         data = json.load(sys.stdin)
@@ -302,9 +337,11 @@ def _task_intent(session_id: str) -> int:
     if not isinstance(data, dict):
         raise NorthstarError("intent input must be a JSON object")
     repository, _ = status(Path.cwd())
-    task, changed = record_intent(
-        repository, session_id=session_id, data=data
-    )
+    with repository_lock(repository):
+        _require_enabled(repository)
+        task, changed = record_intent(
+            repository, session_id=session_id, data=data
+        )
     action = "Recorded" if changed else "Intent already current for"
     print(f"{action} Northstar task {task.session_id}.")
     return 0
@@ -313,9 +350,11 @@ def _task_intent(session_id: str) -> int:
 def _decision_open(session_id: str) -> int:
     data = _read_json_input("Decision Packet")
     repository, _ = status(Path.cwd())
-    task, changed = open_decision(
-        repository, session_id=session_id, data=data
-    )
+    with repository_lock(repository):
+        _require_enabled(repository)
+        task, changed = open_decision(
+            repository, session_id=session_id, data=data
+        )
     decision = task.pending_decision
     if decision is None:
         raise NorthstarError("Decision Packet was not persisted")
@@ -329,9 +368,11 @@ def _decision_open(session_id: str) -> int:
 def _decision_resolve(session_id: str) -> int:
     data = _read_json_input("decision resolution")
     repository, _ = status(Path.cwd())
-    task, changed = resolve_decision(
-        repository, session_id=session_id, data=data
-    )
+    with repository_lock(repository):
+        _require_enabled(repository)
+        task, changed = resolve_decision(
+            repository, session_id=session_id, data=data
+        )
     action = "Recorded" if changed else "Decision resolution already current for"
     print(f"{action} Northstar task {task.session_id}.")
     return 0
@@ -355,9 +396,11 @@ def _admission_record(session_id: str) -> int:
     if not isinstance(data, dict):
         raise NorthstarError("admission input must be a JSON object")
     repository, _ = status(Path.cwd())
-    task = record_agent_admission(
-        repository, session_id=session_id, data=data
-    )
+    with repository_lock(repository):
+        _require_enabled(repository)
+        task = record_agent_admission(
+            repository, session_id=session_id, data=data
+        )
     admission = task.admission
     if admission is None:
         raise NorthstarError("admission result was not persisted")
@@ -366,6 +409,14 @@ def _admission_record(session_id: str) -> int:
         f"{admission.fingerprint}."
     )
     return 0
+
+
+def _require_enabled(repository: Repository) -> None:
+    if not northstar_is_enabled(repository):
+        raise NorthstarError(
+            "Northstar is off in this repository; run `northstar on` before "
+            "recording managed task state"
+        )
 
 
 def _hook(event: str) -> int:

@@ -61,12 +61,16 @@ from northstar.task_models import (
 from northstar.task_store import (
     BYPASSED_TASKS_RELATIVE_PATH,
     COMPLETED_TASKS_RELATIVE_PATH,
+    MalformedTaskRecord,
+    TaskInspection,
+    archive_all_bypassed_tasks,
     archive_bypassed_task,
     archive_completed_task,
     load_active_task,
     load_lightweight_tasks,
     load_task,
     load_tasks,
+    inspect_tasks,
     task_path,
 )
 

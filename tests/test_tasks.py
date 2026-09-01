@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import multiprocessing
 import stat
 import subprocess
 import tempfile
@@ -30,6 +31,53 @@ from northstar.tasks import (
     start_or_update_task,
     task_path,
 )
+
+
+def _promote_in_process(root, barrier, results, session_id, intent) -> None:
+    repository, _ = status(Path(root))
+    barrier.wait()
+    try:
+        task, _changed = record_intent(
+            repository, session_id=session_id, data=intent
+        )
+    except NorthstarError as error:
+        results.put(("error", session_id, str(error)))
+    else:
+        results.put(("promoted", task.session_id, ""))
+
+
+def _append_message_in_process(
+    root, barrier, results, session_id, turn_id, prompt
+) -> None:
+    repository, _ = status(Path(root))
+    barrier.wait()
+    try:
+        start_or_update_task(
+            repository,
+            session_id=session_id,
+            turn_id=turn_id,
+            prompt=prompt,
+        )
+    except NorthstarError as error:
+        results.put(("error", turn_id, str(error)))
+    else:
+        results.put(("recorded", turn_id, ""))
+
+
+def _open_decision_in_process(
+    root, barrier, results, session_id, packet
+) -> None:
+    repository, _ = status(Path(root))
+    barrier.wait()
+    try:
+        task, _changed = open_decision(
+            repository, session_id=session_id, data=packet
+        )
+    except NorthstarError as error:
+        results.put(("error", packet["decision"], str(error)))
+    else:
+        assert task.pending_decision is not None
+        results.put(("opened", task.pending_decision.packet.decision, ""))
 
 
 class TaskTestCase(unittest.TestCase):
@@ -213,6 +261,136 @@ class TaskStateTests(TaskTestCase):
         blocked = load_task(self.repository, "session-2")
         self.assertEqual(blocked.lifecycle, LIFECYCLE_LIGHTWEIGHT)
         self.assertIsNone(blocked.intent)
+
+    def test_simultaneous_processes_cannot_both_promote(self) -> None:
+        for session_id in ("session-1", "session-2"):
+            start_or_update_task(
+                self.repository,
+                session_id=session_id,
+                turn_id=f"turn-{session_id}",
+                prompt=f"Implement {session_id}",
+            )
+        context = multiprocessing.get_context("fork")
+        barrier = context.Barrier(3)
+        results = context.Queue()
+        processes = [
+            context.Process(
+                target=_promote_in_process,
+                args=(self.root, barrier, results, session_id, self.intent()),
+            )
+            for session_id in ("session-1", "session-2")
+        ]
+
+        for process in processes:
+            process.start()
+        barrier.wait()
+        for process in processes:
+            process.join(10)
+            self.assertFalse(process.is_alive())
+            self.assertEqual(process.exitcode, 0)
+
+        outcomes = [results.get(timeout=2) for _ in processes]
+        self.assertEqual(
+            sorted(outcome[0] for outcome in outcomes), ["error", "promoted"]
+        )
+        self.assertIn("already occupies", next(
+            outcome[2] for outcome in outcomes if outcome[0] == "error"
+        ))
+        active = load_active_task(self.repository)
+        assert active is not None
+        self.assertIn(active.session_id, {"session-1", "session-2"})
+        lightweight = load_lightweight_tasks(self.repository)
+        self.assertEqual(len(lightweight), 1)
+        self.assertNotEqual(lightweight[0].session_id, active.session_id)
+
+    def test_concurrent_messages_do_not_overwrite_each_other(self) -> None:
+        start_or_update_task(
+            self.repository,
+            session_id="session-1",
+            turn_id="turn-1",
+            prompt="Original request",
+        )
+        context = multiprocessing.get_context("fork")
+        barrier = context.Barrier(3)
+        results = context.Queue()
+        messages = (
+            ("turn-2", "Keep the API compatible"),
+            ("turn-3", "Do not add dependencies"),
+        )
+        processes = [
+            context.Process(
+                target=_append_message_in_process,
+                args=(self.root, barrier, results, "session-1", turn_id, prompt),
+            )
+            for turn_id, prompt in messages
+        ]
+
+        for process in processes:
+            process.start()
+        barrier.wait()
+        for process in processes:
+            process.join(10)
+            self.assertFalse(process.is_alive())
+            self.assertEqual(process.exitcode, 0)
+
+        outcomes = [results.get(timeout=2) for _ in processes]
+        self.assertEqual({outcome[0] for outcome in outcomes}, {"recorded"})
+        task = load_task(self.repository, "session-1")
+        self.assertEqual(len(task.user_messages), 3)
+        self.assertEqual(
+            {message.turn_id: message.prompt for message in task.user_messages},
+            {
+                "turn-1": "Original request",
+                "turn-2": "Keep the API compatible",
+                "turn-3": "Do not add dependencies",
+            },
+        )
+
+    def test_concurrent_decisions_cannot_overwrite_each_other(self) -> None:
+        start_or_update_task(
+            self.repository,
+            session_id="session-1",
+            turn_id="turn-1",
+            prompt="Implement recurring bookings",
+        )
+        record_intent(
+            self.repository, session_id="session-1", data=self.intent()
+        )
+        first = self.decision_packet()
+        second = self.decision_packet()
+        second["decision"] = "Should recurrence default to weekly?"
+        context = multiprocessing.get_context("fork")
+        barrier = context.Barrier(3)
+        results = context.Queue()
+        processes = [
+            context.Process(
+                target=_open_decision_in_process,
+                args=(self.root, barrier, results, "session-1", packet),
+            )
+            for packet in (first, second)
+        ]
+
+        for process in processes:
+            process.start()
+        barrier.wait()
+        for process in processes:
+            process.join(10)
+            self.assertFalse(process.is_alive())
+            self.assertEqual(process.exitcode, 0)
+
+        outcomes = [results.get(timeout=2) for _ in processes]
+        self.assertEqual(
+            sorted(outcome[0] for outcome in outcomes), ["error", "opened"]
+        )
+        self.assertIn("one active human decision", next(
+            outcome[2] for outcome in outcomes if outcome[0] == "error"
+        ))
+        task = load_task(self.repository, "session-1")
+        assert task.pending_decision is not None
+        self.assertEqual(
+            task.pending_decision.packet.decision,
+            next(outcome[1] for outcome in outcomes if outcome[0] == "opened"),
+        )
 
     def test_failed_intent_write_leaves_session_lightweight(self) -> None:
         original, _ = start_or_update_task(

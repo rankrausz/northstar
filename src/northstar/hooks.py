@@ -21,6 +21,7 @@ from northstar.core import (
     Repository,
     discover_repository,
     northstar_is_enabled,
+    repository_lock,
     status,
     working_tree_is_clean,
 )
@@ -60,17 +61,18 @@ def parse_hook_input(raw_input: bytes, expected_event: str) -> dict[str, Any]:
 def handle_hook(event: str, raw_input: bytes) -> dict[str, Any]:
     data = parse_hook_input(raw_input, event)
     discovered = discover_repository(Path(data["cwd"]))
-    if not northstar_is_enabled(discovered):
-        return {}
-    repository, config = status(Path(data["cwd"]))
+    with repository_lock(discovered):
+        if not northstar_is_enabled(discovered):
+            return {}
+        repository, config = status(Path(data["cwd"]))
 
-    if event == "UserPromptSubmit":
-        return _handle_prompt(repository, data)
-    if event == "PreToolUse":
-        return _handle_pre_tool(repository, data)
-    if event == "Stop":
-        return _handle_stop(repository, config, data)
-    raise NorthstarError(f"unsupported Northstar hook event {event!r}")
+        if event == "UserPromptSubmit":
+            return _handle_prompt(repository, data)
+        if event == "PreToolUse":
+            return _handle_pre_tool(repository, data)
+        if event == "Stop":
+            return _handle_stop(repository, config, data)
+        raise NorthstarError(f"unsupported Northstar hook event {event!r}")
 
 
 def hook_failure(event: str, error: Exception) -> dict[str, Any]:

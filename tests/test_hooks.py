@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import multiprocessing
 import subprocess
 import tempfile
 import unittest
@@ -8,7 +9,12 @@ from pathlib import Path
 from unittest import mock
 
 from northstar.admission import record_agent_admission
-from northstar.core import NORTHSTAR_HOOK_GROUPS, initialize, set_northstar_enabled
+from northstar.core import (
+    NORTHSTAR_HOOK_GROUPS,
+    initialize,
+    repository_lock,
+    set_northstar_enabled,
+)
 from northstar.hooks import handle_hook, hook_failure
 from northstar.tasks import (
     ADMISSION_ADMITTED,
@@ -24,6 +30,20 @@ from northstar.tasks import (
     resolve_decision,
     task_path,
 )
+
+
+def _run_prompt_hook_in_process(root, started, results) -> None:
+    payload = json.dumps(
+        {
+            "session_id": "racing-session",
+            "cwd": str(root),
+            "hook_event_name": "UserPromptSubmit",
+            "turn_id": "turn-race",
+            "prompt": "Implement racing feature",
+        }
+    ).encode("utf-8")
+    started.put(True)
+    results.put(handle_hook("UserPromptSubmit", payload))
 
 
 class HookTests(unittest.TestCase):
@@ -157,6 +177,40 @@ class HookTests(unittest.TestCase):
         self.assertIn("commit the task changes", context)
         self.assertIn("Do not delegate checking, reviewing, or committing", context)
 
+    def test_prompt_loads_only_its_session_when_an_unrelated_record_is_malformed(
+        self,
+    ) -> None:
+        handle_hook(
+            "UserPromptSubmit",
+            self.payload(
+                "UserPromptSubmit",
+                session_id="damaged-session",
+                turn_id="turn-1",
+                prompt="Explain the current design",
+            ),
+        )
+        repository = initialize_repository(self.root)
+        damaged_path = task_path(repository, "damaged-session")
+        damaged = json.loads(damaged_path.read_text(encoding="utf-8"))
+        damaged["future_field"] = True
+        damaged_path.write_text(json.dumps(damaged), encoding="utf-8")
+
+        output = handle_hook(
+            "UserPromptSubmit",
+            self.payload(
+                "UserPromptSubmit",
+                session_id="healthy-session",
+                turn_id="turn-2",
+                prompt="What should happen next?",
+            ),
+        )
+
+        self.assertIn("lightweight session", output["hookSpecificOutput"]["additionalContext"])
+        healthy = load_task(repository, "healthy-session")
+        self.assertEqual(healthy.original_prompt, "What should happen next?")
+        with self.assertRaisesRegex(NorthstarError, "malformed task state"):
+            load_task(repository, "damaged-session")
+
     def test_disabled_hooks_are_noops_for_every_event(self) -> None:
         repository = initialize_repository(self.root)
         set_northstar_enabled(repository, enabled=False)
@@ -179,6 +233,27 @@ class HookTests(unittest.TestCase):
         self.assertEqual(edit, {})
         self.assertEqual(stop, {})
         self.assertIsNone(load_active_task(repository))
+        self.assertEqual(load_lightweight_tasks(repository), ())
+
+    def test_turning_off_cannot_race_with_a_prompt_state_update(self) -> None:
+        repository = initialize_repository(self.root)
+        context = multiprocessing.get_context("fork")
+        started = context.Queue()
+        results = context.Queue()
+        process = context.Process(
+            target=_run_prompt_hook_in_process,
+            args=(self.root, started, results),
+        )
+
+        with repository_lock(repository):
+            process.start()
+            self.assertTrue(started.get(timeout=2))
+            set_northstar_enabled(repository, enabled=False)
+
+        process.join(10)
+        self.assertFalse(process.is_alive())
+        self.assertEqual(process.exitcode, 0)
+        self.assertEqual(results.get(timeout=2), {})
         self.assertEqual(load_lightweight_tasks(repository), ())
 
     def test_empty_completion_handoff_is_rejected_before_admission(self) -> None:
@@ -571,6 +646,17 @@ class HookTests(unittest.TestCase):
         self.assertEqual(
             list((self.root / COMPLETED_TASKS_RELATIVE_PATH).glob("*.json")),
             [],
+        )
+
+        recovered, changed = record_intent(
+            repository, session_id="session-2", data=self.intent()
+        )
+        self.assertTrue(changed)
+        self.assertEqual(recovered.session_id, "session-2")
+        self.assertEqual(load_active_task(repository), recovered)
+        self.assertEqual(
+            len(list((self.root / COMPLETED_TASKS_RELATIVE_PATH).glob("*.json"))),
+            1,
         )
 
     def test_new_session_does_not_retire_admission_after_repository_changes(

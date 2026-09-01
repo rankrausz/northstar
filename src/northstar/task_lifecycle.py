@@ -6,7 +6,13 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from northstar.core import NorthstarError, Repository, current_commit, working_tree_is_clean
+from northstar.core import (
+    NorthstarError,
+    Repository,
+    current_commit,
+    locked_repository_operation,
+    working_tree_is_clean,
+)
 from northstar.task_codec import parse_decision_packet, parse_intent
 from northstar.task_history import append_event
 from northstar.task_models import (
@@ -34,13 +40,13 @@ from northstar.task_store import (
     archive_completed_task,
     load_active_task,
     load_task,
-    load_tasks,
     restore_archived_task,
     task_path,
     write_task,
 )
 
 
+@locked_repository_operation
 def start_or_update_task(
     repository: Repository, *, session_id: str, turn_id: str, prompt: str
 ) -> tuple[Task, bool]:
@@ -50,12 +56,7 @@ def start_or_update_task(
     _validate_identifier(turn_id, "turn_id")
     if not isinstance(prompt, str):
         raise NorthstarError("hook field `prompt` must be a string")
-    matching = [task for task in load_tasks(repository) if task.session_id == session_id]
-    if len(matching) > 1:
-        raise NorthstarError(
-            f"multiple Northstar records exist for Codex session {session_id!r}"
-        )
-    if matching:
+    if task_path(repository, session_id).exists():
         task = load_task(repository, session_id)
         for message in task.user_messages:
             if message.turn_id == turn_id:
@@ -114,6 +115,7 @@ def start_or_update_task(
     return task, True
 
 
+@locked_repository_operation
 def record_intent(
     repository: Repository, *, session_id: str, data: dict[str, Any]
 ) -> tuple[Task, bool]:
@@ -151,6 +153,7 @@ def record_intent(
     return updated, True
 
 
+@locked_repository_operation
 def open_decision(
     repository: Repository, *, session_id: str, data: dict[str, Any]
 ) -> tuple[Task, bool]:
@@ -179,6 +182,7 @@ def open_decision(
     return updated, True
 
 
+@locked_repository_operation
 def resolve_decision(
     repository: Repository, *, session_id: str, data: dict[str, Any]
 ) -> tuple[Task, bool]:
@@ -217,6 +221,7 @@ def resolve_decision(
     return updated, True
 
 
+@locked_repository_operation
 def store_evidence(
     repository: Repository, *, session_id: str, evidence: Evidence
 ) -> Task:
@@ -240,6 +245,7 @@ def store_evidence(
     return updated
 
 
+@locked_repository_operation
 def request_admission_review(
     repository: Repository, *, session_id: str, fingerprint: str
 ) -> Task:
@@ -260,6 +266,7 @@ def request_admission_review(
     return updated
 
 
+@locked_repository_operation
 def store_admission(
     repository: Repository, *, session_id: str, admission: Admission
 ) -> Task:

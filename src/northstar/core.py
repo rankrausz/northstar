@@ -2,16 +2,21 @@
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import shlex
 import shutil
+import stat
 import subprocess
 import tempfile
+import threading
 import tomllib
+from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import wraps
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable, Iterator, TypeVar
 
 
 CONFIG_VERSION = 1
@@ -19,6 +24,7 @@ CONFIG_RELATIVE_PATH = Path(".northstar/config.json")
 TASKS_RELATIVE_PATH = Path(".northstar/tasks")
 TASKS_IGNORE_RELATIVE_PATH = TASKS_RELATIVE_PATH / ".gitignore"
 DISABLED_RELATIVE_PATH = TASKS_RELATIVE_PATH / ".disabled"
+TASK_LOCK_RELATIVE_PATH = TASKS_RELATIVE_PATH / ".lock"
 HOOKS_RELATIVE_PATH = Path(".codex/hooks.json")
 CODEX_CONFIG_RELATIVE_PATH = Path(".codex/config.toml")
 
@@ -163,6 +169,79 @@ class InitResult:
         return bool(self.changed_paths)
 
 
+_R = TypeVar("_R")
+_held_repository_locks = threading.local()
+
+
+@contextmanager
+def repository_lock(repository: Repository) -> Iterator[None]:
+    """Hold the repository's exclusive task-state lock, reentrantly per thread."""
+
+    path = repository.root / TASK_LOCK_RELATIVE_PATH
+    _validate_file_target(repository.root, path)
+    key = str(path)
+    process_id = os.getpid()
+    held = getattr(_held_repository_locks, "locks", None)
+    if held is None:
+        held = {}
+        _held_repository_locks.locks = held
+    current = held.get(key)
+    if current is not None and current[0] == process_id:
+        held[key] = (process_id, current[1], current[2] + 1)
+        try:
+            yield
+        finally:
+            latest = held[key]
+            held[key] = (process_id, latest[1], latest[2] - 1)
+        return
+    if current is not None:
+        # A forked child must acquire its own lock rather than inheriting the
+        # parent's thread-local reentrancy bookkeeping.
+        held.pop(key, None)
+        os.close(current[1])
+
+    flags = os.O_RDWR | os.O_CREAT
+    if hasattr(os, "O_NOFOLLOW"):
+        flags |= os.O_NOFOLLOW
+    descriptor: int | None = None
+    try:
+        descriptor = os.open(path, flags, 0o600)
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise NorthstarError(f"expected a lock file at {path}")
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+    except (OSError, NorthstarError) as error:
+        if descriptor is not None:
+            os.close(descriptor)
+        if isinstance(error, NorthstarError):
+            raise
+        raise NorthstarError(
+            f"cannot acquire Northstar repository lock {path}: {error}"
+        ) from error
+
+    held[key] = (process_id, descriptor, 1)
+    try:
+        yield
+    finally:
+        held.pop(key, None)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+        finally:
+            os.close(descriptor)
+
+
+def locked_repository_operation(
+    function: Callable[..., _R],
+) -> Callable[..., _R]:
+    """Run a repository-first operation under the interprocess lock."""
+
+    @wraps(function)
+    def locked(repository: Repository, *args: Any, **kwargs: Any) -> _R:
+        with repository_lock(repository):
+            return function(repository, *args, **kwargs)
+
+    return locked
+
+
 def initialize(cwd: Path) -> InitResult:
     """Initialize Slice 1 state in the Git repository containing *cwd*."""
 
@@ -289,6 +368,7 @@ def northstar_is_enabled(repository: Repository) -> bool:
     return not disabled_path.exists()
 
 
+@locked_repository_operation
 def set_northstar_enabled(repository: Repository, *, enabled: bool) -> bool:
     """Persist the repository-local hook mode and return whether it changed."""
 
