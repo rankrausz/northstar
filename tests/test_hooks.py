@@ -163,19 +163,14 @@ class HookTests(unittest.TestCase):
         self.assertEqual(task.original_prompt, "Implement recurring bookings")
         context = output["hookSpecificOutput"]["additionalContext"]
         self.assertIn("lightweight session", context)
-        self.assertIn("without completion admission", context)
-        self.assertIn("does not occupy the implementation-task slot", context)
-        self.assertIn("atomically promotes this session", context)
+        self.assertIn("Investigate freely", context)
         self.assertIn("northstar task intent --session-id session-1", context)
         for field in self.intent():
             self.assertIn(field, context)
-        self.assertIn("northstar decision open --session-id session-1", context)
-        self.assertIn("why_this_belongs_to_human", context)
-        self.assertIn("brief, natural handoff", context)
-        self.assertIn("simplified details", context)
-        self.assertIn("Do not force labeled sections", context)
-        self.assertIn("commit the task changes", context)
-        self.assertIn("Do not delegate checking, reviewing, or committing", context)
+        self.assertNotIn("northstar decision open", context)
+        self.assertNotIn("admission", context)
+        self.assertNotIn("commit", context)
+        self.assertNotIn("handoff", context)
 
     def test_prompt_loads_only_its_session_when_an_unrelated_record_is_malformed(
         self,
@@ -704,6 +699,44 @@ class HookTests(unittest.TestCase):
         self.assertIsNone(paused.evidence)
         self.assertIsNone(paused.admission)
 
+    def test_naturally_reworded_pending_decision_is_a_valid_pause(self) -> None:
+        handle_hook(
+            "UserPromptSubmit",
+            self.payload(
+                "UserPromptSubmit", turn_id="turn-1", prompt="Implement feature"
+            ),
+        )
+        repository = initialize_repository(self.root)
+        record_intent(repository, session_id="session-1", data=self.intent())
+        open_decision(
+            repository,
+            session_id="session-1",
+            data=self.decision_packet(),
+        )
+        natural_message = (
+            "How should cancellation apply: just this booking, or this one and later "
+            "bookings too? This changes what users see, and current behavior does not "
+            "define recurring-series semantics. I recommend cancelling only this "
+            "booking. Your judgment is needed because the intended behavior is not "
+            "established."
+        )
+
+        response = handle_hook(
+            "Stop",
+            self.payload(
+                "Stop",
+                turn_id="turn-1",
+                stop_hook_active=False,
+                last_assistant_message=natural_message,
+            ),
+        )
+
+        self.assertEqual(response, {})
+        paused = load_task(repository, "session-1")
+        self.assertIsNotNone(paused.pending_decision)
+        self.assertIsNone(paused.evidence)
+        self.assertIsNone(paused.admission)
+
     def test_incomplete_decision_pause_is_replaced_with_complete_packet(self) -> None:
         handle_hook(
             "UserPromptSubmit",
@@ -772,6 +805,9 @@ class HookTests(unittest.TestCase):
         )
         context = output["hookSpecificOutput"]["additionalContext"]
         self.assertIn("northstar decision resolve --session-id session-1", context)
+        self.assertNotIn("user-visible behavior", context)
+        self.assertNotIn("admission", context)
+        self.assertNotIn("completion", context)
         pre_tool = self.payload(
             "PreToolUse",
             turn_id="turn-2",

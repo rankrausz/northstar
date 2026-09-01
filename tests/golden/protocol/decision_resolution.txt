@@ -1,0 +1,1 @@
+Northstar retained this message as the pending decision response. Interpret it and send `{"resolution":"<string>"}` to `northstar decision resolve --session-id session-1`. Then re-record the current sparse intent with `northstar task intent --session-id session-1`, updating it only if the user's decision changed it. Both records are required before editing.

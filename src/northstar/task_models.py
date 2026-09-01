@@ -22,6 +22,8 @@ DECISION_PACKET_FIELDS = (
     "recommendation",
     "why_this_belongs_to_human",
 )
+DECISION_RESOLUTION_FIELDS = ("resolution",)
+ADMISSION_FIELDS = ("fingerprint", "status", "reasons")
 
 PHASE_AWAITING_INTENT = "awaiting_intent"
 PHASE_LIGHTWEIGHT = "lightweight"

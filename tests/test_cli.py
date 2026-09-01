@@ -143,6 +143,12 @@ class CliTests(unittest.TestCase):
 
         self.assertEqual(exit_code, 0)
         self.assertIn("Recorded Northstar task session-1", output.getvalue())
+        self.assertIn("Work autonomously", output.getvalue())
+        self.assertIn(
+            "northstar decision open --session-id session-1", output.getvalue()
+        )
+        self.assertNotIn("completion handoff", output.getvalue())
+        self.assertNotIn("admission", output.getvalue())
 
         output = io.StringIO()
         with (

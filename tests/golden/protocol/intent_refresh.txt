@@ -1,0 +1,1 @@
+Northstar retained this message verbatim. Before the next file edit, send the current sparse intent to `northstar task intent --session-id session-1` using `{"goal":"<string>","explicit_constraints":[],"explicit_non_goals":[],"unresolved_product_uncertainty":[]}`. Apply explicit scope or constraint changes without rewriting prior history; otherwise re-record the unchanged intent.

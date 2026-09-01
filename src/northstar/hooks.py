@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import shlex
 from pathlib import Path
 from typing import Any
 
@@ -12,7 +11,6 @@ from northstar.admission import (
     deterministic_blockers,
     mark_review_requested,
     record_terminal_withheld,
-    render_admission_request,
     snapshot_repository,
 )
 from northstar.core import (
@@ -25,6 +23,20 @@ from northstar.core import (
     status,
     working_tree_is_clean,
 )
+from northstar.protocol import (
+    admission_protocol,
+    completion_protocol,
+    decision_message_problems,
+    decision_pause_protocol,
+    decision_resolution_protocol,
+    edit_awaits_decision_protocol,
+    edit_requires_intent_protocol,
+    initial_session_protocol,
+    intent_refresh_protocol,
+    missing_admission_record_protocol,
+    missing_intent_at_stop_protocol,
+    terminal_withheld_protocol,
+)
 from northstar.tasks import (
     ADMISSION_ADMITTED,
     ADMISSION_WITHHELD,
@@ -32,10 +44,8 @@ from northstar.tasks import (
     StopBlocker,
     Task,
     clear_stop_blocker,
-    decision_packet_is_visible,
     load_task,
     record_stop_blocker,
-    render_decision_packet,
     start_or_update_task,
 )
 
@@ -110,65 +120,12 @@ def _handle_prompt(
         turn_id=turn_id,
         prompt=prompt,
     )
-    command = f"northstar task intent --session-id {shlex.quote(task.session_id)}"
-    decision_command = (
-        "northstar decision open --session-id " + shlex.quote(task.session_id)
-    )
-    resolution_command = (
-        "northstar decision resolve --session-id " + shlex.quote(task.session_id)
-    )
     if task.lifecycle == LIFECYCLE_LIGHTWEIGHT:
-        context = (
-            "Northstar retained this as a lightweight session. Read-only responses may "
-            "finish normally without completion admission and this session does not "
-            "occupy the implementation-task slot. Preserve the original user prompt as "
-            "authoritative and investigate freely. If the request requires file edits "
-            "or an implementation completion claim, first send one JSON "
-            f"object to `{command}` on stdin with exactly: `goal` (string), "
-            "`explicit_constraints` (array), `explicit_non_goals` (array), and "
-            "`unresolved_product_uncertainty` (array). Keep the projection sparse: do "
-            "not promote inferred preferences or implementation choices into explicit "
-            "requirements. Recording intent atomically promotes this session to the "
-            "single managed implementation task and enforces a clean baseline. Resolve "
-            "ordinary engineering choices autonomously. Pause "
-            "only for a consequential choice that remains human-owned after repository "
-            "evidence and ordinary judgment are exhausted: user-visible behavior, "
-            "security or privacy, durable data semantics, a public interface, meaningful "
-            "cost or scope, difficult-to-reverse architecture, or an explicit product "
-            "principle. Before asking, send one complete internal JSON Decision Packet to "
-            f"`{decision_command}` with exactly "
-            "`decision`, `why_it_matters`, `options`, `recommendation`, and "
-            "`why_this_belongs_to_human`. Keep every field concise and in plain language, "
-            "then present the rendered message naturally: ask for the decision, explain "
-            "only why it matters, give the meaningful options and recommendation, and say "
-            "why the user's judgment is needed. Do not expose the packet structure or "
-            "implementation detail the user does not need. Make a short reply sufficient. "
-            "On completion, write a brief, natural handoff. Lead with a plain completion "
-            "signal or outcome, give only the simplified details the user needs, and say "
-            "what should happen next. Do not force labeled sections or expose Northstar's "
-            "internal protocol. Before that handoff, perform "
-            "all available checks and reviews, commit the task changes, and leave the "
-            "working tree clean. Do not delegate checking, reviewing, or committing "
-            "back to the user; the recommended next step must come after the current "
-            "task is fully handed off."
-        )
+        context = initial_session_protocol(task.session_id)
     elif task.pending_decision is not None and task.pending_decision.response is not None:
-        context = (
-            "Northstar retained this message verbatim as the response to the pending "
-            "Decision Packet in the same task. Interpret the response, then send one "
-            f"JSON object to `{resolution_command}` on stdin with exactly `resolution` "
-            "(a non-empty string). Next, update the current sparse intent with "
-            f"`{command}` if the decision changes it, or re-record the unchanged intent. "
-            "Both records are required before the next file edit."
-        )
+        context = decision_resolution_protocol(task.session_id)
     else:
-        context = (
-            "Northstar retained this user message verbatim. Before the next file edit, "
-            f"send the current four-field sparse intent to `{command}` on stdin. Apply "
-            "explicit scope or constraint changes without rewriting the original "
-            "prompt or earlier message history; otherwise re-record the unchanged "
-            "intent."
-        )
+        context = intent_refresh_protocol(task.session_id)
     return {
         "hookSpecificOutput": {
             "hookEventName": "UserPromptSubmit",
@@ -183,23 +140,11 @@ def _handle_pre_tool(
     task = load_task(repository, data["session_id"])
     if task.intent_is_current and task.pending_decision is None:
         return {}
-    command = f"northstar task intent --session-id {shlex.quote(task.session_id)}"
     if task.pending_decision is not None:
         if task.pending_decision.response is None:
-            reason = (
-                "Northstar blocked this file edit because a Decision Packet is awaiting "
-                "the user's response. Pause with the complete registered packet."
-            )
+            reason = edit_awaits_decision_protocol()
         else:
-            resolution_command = (
-                "northstar decision resolve --session-id "
-                + shlex.quote(task.session_id)
-            )
-            reason = (
-                "Northstar blocked this file edit because the retained decision response "
-                f"has not been resolved. Record it with `{resolution_command}`, then "
-                f"record the current sparse intent with `{command}`."
-            )
+            reason = decision_resolution_protocol(task.session_id)
         return {
             "hookSpecificOutput": {
                 "hookEventName": "PreToolUse",
@@ -211,13 +156,7 @@ def _handle_pre_tool(
         "hookSpecificOutput": {
             "hookEventName": "PreToolUse",
             "permissionDecision": "deny",
-            "permissionDecisionReason": (
-                "Northstar blocked this file edit because the sparse intent is missing "
-                "or does not include the latest user message. Record it (promoting a "
-                "lightweight session when needed) with "
-                f"`{command}` using exactly the four V0 intent fields, then retry "
-                "the edit."
-            ),
+            "permissionDecisionReason": edit_requires_intent_protocol(task.session_id),
         }
     }
 
@@ -241,10 +180,6 @@ def _handle_stop(
     if pending_decision is not None:
         current = snapshot_repository(repository, task.starting_commit)
         if pending_decision.response is not None:
-            command = (
-                "northstar decision resolve --session-id "
-                + shlex.quote(task.session_id)
-            )
             reason = "the retained decision response has not been resolved"
             return _continue_or_withhold(
                 repository,
@@ -253,16 +188,12 @@ def _handle_stop(
                 stop_hook_active=stop_hook_active,
                 kind="unresolved_decision_response",
                 reasons=(reason,),
-                corrective_guidance=(
-                    "Northstar withheld completion because the retained decision "
-                    "response has not been resolved. Send "
-                    f"`{{\"resolution\": \"...\"}}` to `{command}` on stdin, refresh "
-                    "sparse intent, and continue the task."
-                ),
+                corrective_guidance=decision_resolution_protocol(task.session_id),
             )
-        if proposed_message is not None and decision_packet_is_visible(
-            pending_decision.packet, proposed_message
-        ):
+        presentation_problems = decision_message_problems(
+            pending_decision.packet, proposed_message or ""
+        )
+        if not presentation_problems:
             clear_stop_blocker(repository, session_id=task.session_id)
             return {}
         reason = "the decision pause omits registered decision content"
@@ -273,11 +204,8 @@ def _handle_stop(
             stop_hook_active=stop_hook_active,
             kind="invalid_decision_pause",
             reasons=(reason,),
-            corrective_guidance=(
-                "Northstar withheld this decision pause because the proposed response "
-                "does not communicate all registered decision content. Present this "
-                "concise version naturally without attempting completion:\n\n"
-                + render_decision_packet(pending_decision.packet)
+            corrective_guidance=decision_pause_protocol(
+                pending_decision.packet, presentation_problems
             ),
         )
 
@@ -292,10 +220,7 @@ def _handle_stop(
             stop_hook_active=stop_hook_active,
             kind="missing_intent",
             reasons=(reason,),
-            corrective_guidance=(
-                "Northstar withheld completion because the sparse intent is missing or "
-                "stale. Record the current four-field intent and continue the task."
-            ),
+            corrective_guidance=missing_intent_at_stop_protocol(task.session_id),
         )
 
     handoff_problem = _completion_handoff_problem(proposed_message)
@@ -307,11 +232,8 @@ def _handle_stop(
             stop_hook_active=stop_hook_active,
             kind="invalid_handoff",
             reasons=(handoff_problem,),
-            corrective_guidance=(
-                "Northstar withheld completion because the proposed final response "
-                f"does not satisfy the completion handoff contract: {handoff_problem}. "
-                "Respond briefly and naturally: lead with the outcome, include only the "
-                "simplified details the user needs, and say what should happen next."
+            corrective_guidance=completion_protocol(
+                "the completion handoff contract is not satisfied: " + handoff_problem
             ),
         )
 
@@ -324,11 +246,7 @@ def _handle_stop(
             stop_hook_active=stop_hook_active,
             kind="dirty_working_tree",
             reasons=(reason,),
-            corrective_guidance=(
-                "Northstar withheld completion because the working tree is dirty. "
-                "Perform the relevant checks and final review, commit the task changes, "
-                "and attempt completion again without asking the user to do that work."
-            ),
+            corrective_guidance=completion_protocol(reason),
         )
 
     if (
@@ -355,11 +273,7 @@ def _handle_stop(
             stop_hook_active=stop_hook_active,
             kind="missing_admission_record",
             reasons=(reason,),
-            corrective_guidance=(
-                "Northstar withheld completion because the requested admission review "
-                "was not recorded. Record an explicit admitted or withheld result for "
-                "the current packet, then attempt completion again."
-            ),
+            corrective_guidance=missing_admission_record_protocol(task.session_id),
         )
 
     task, evidence = collect_evidence(
@@ -378,12 +292,9 @@ def _handle_stop(
             kind="deterministic_evidence",
             reasons=blockers,
             source="deterministic",
-            corrective_guidance=(
-                "Northstar withheld completion because current deterministic evidence "
-                "is insufficient or failed:\n- "
-                + "\n- ".join(blockers)
-                + "\nRepair fixable problems without asking the user, then attempt "
-                "completion again."
+            corrective_guidance=completion_protocol(
+                "current deterministic evidence is insufficient or failed: "
+                + "; ".join(blockers)
             ),
         )
 
@@ -399,7 +310,7 @@ def _handle_stop(
             ),
         ),
     )
-    return {"decision": "block", "reason": render_admission_request(task)}
+    return {"decision": "block", "reason": admission_protocol(task)}
 
 
 def _continue_or_withhold(
@@ -438,10 +349,7 @@ def _continue_or_withhold(
 def _terminal_warning(reasons: tuple[str, ...]) -> dict[str, str]:
     return {
         "systemMessage": (
-            "Warning: Northstar withheld completion after an unchanged Stop "
-            "continuation returned with the same unresolved blocker. This result was "
-            "not admitted and the task did not complete successfully: "
-            + "; ".join(reasons)
+            terminal_withheld_protocol(reasons)
         )
     }
 

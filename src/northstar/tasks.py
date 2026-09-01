@@ -5,6 +5,10 @@ Implementation responsibilities live in focused task_* modules.
 """
 
 from northstar.core import NorthstarError, atomic_write
+from northstar.protocol import (
+    decision_message_problems,
+    render_decision_message,
+)
 from northstar.task_codec import (
     decode_task,
     encode_task,
@@ -14,12 +18,10 @@ from northstar.task_codec import (
     validate_task,
 )
 from northstar.task_lifecycle import (
-    decision_packet_is_visible,
     clear_stop_blocker,
     open_decision,
     record_stop_blocker,
     record_intent,
-    render_decision_packet,
     request_admission_review,
     resolve_decision,
     start_or_update_task,
@@ -29,6 +31,7 @@ from northstar.task_lifecycle import (
 )
 from northstar.task_models import (
     ADMISSION_ADMITTED,
+    ADMISSION_FIELDS,
     ADMISSION_STATES,
     ADMISSION_WITHHELD,
     CHECK_AMBIGUOUS,
@@ -37,6 +40,7 @@ from northstar.task_models import (
     CHECK_NOT_VERIFIED,
     CHECK_STATES,
     DECISION_PACKET_FIELDS,
+    DECISION_RESOLUTION_FIELDS,
     INTENT_FIELDS,
     LIFECYCLE_IMPLEMENTATION,
     LIFECYCLE_LIGHTWEIGHT,
@@ -77,6 +81,14 @@ from northstar.task_store import (
     inspect_tasks,
     task_path,
 )
+
+
+# Compatibility names for the V0 facade; implementation lives in protocol.py.
+render_decision_packet = render_decision_message
+
+
+def decision_packet_is_visible(packet: DecisionPacket, message: str) -> bool:
+    return not decision_message_problems(packet, message)
 
 
 __all__ = [name for name in globals() if not name.startswith("_")]

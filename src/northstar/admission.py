@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import os
-import shlex
 import stat
 import subprocess
 import tempfile
@@ -22,8 +20,10 @@ from northstar.core import (
     Repository,
     locked_repository_operation,
 )
+from northstar.protocol import admission_protocol as render_admission_request
 from northstar.tasks import (
     ADMISSION_ADMITTED,
+    ADMISSION_FIELDS,
     ADMISSION_WITHHELD,
     CHECK_AMBIGUOUS,
     CHECK_CONFIRMED_FAILURE,
@@ -348,7 +348,7 @@ def record_agent_admission(
 ) -> Task:
     """Validate and store the active agent's semantic admission result."""
 
-    expected = {"fingerprint", "status", "reasons"}
+    expected = set(ADMISSION_FIELDS)
     if set(data) != expected:
         missing = sorted(expected - set(data))
         unknown = sorted(set(data) - expected)
@@ -415,50 +415,6 @@ def record_terminal_withheld(
         blocker=blocker,
         recorded_at=_now(),
         source=source,
-    )
-
-
-def render_admission_request(task: Task) -> str:
-    if task.evidence is None or task.intent is None:
-        raise NorthstarError("cannot render admission request without intent and evidence")
-    evidence = task.evidence
-    packet = {
-        "original_prompt": task.original_prompt,
-        "user_messages": [message.to_dict() for message in task.user_messages],
-        "intent": task.intent.to_dict(),
-        "resolved_decisions": [
-            decision.to_dict() for decision in task.resolved_decisions
-        ],
-        "starting_commit": task.starting_commit,
-        "repository_fingerprint": evidence.fingerprint,
-        "tracked_diff": evidence.tracked_diff,
-        "tracked_diff_truncated": evidence.tracked_diff_truncated,
-        "untracked_files": [item.to_dict() for item in evidence.untracked_files],
-        "untracked_file_count": evidence.untracked_file_count,
-        "untracked_files_truncated": evidence.untracked_files_truncated,
-        "configured_checks": [check.to_dict() for check in evidence.checks],
-        "proposed_final_message": evidence.proposed_final_message,
-    }
-    command = (
-        "northstar admission record --session-id " + shlex.quote(task.session_id)
-    )
-    return (
-        "Northstar withheld completion pending semantic admission. Review the packet "
-        "against only these V0 questions: goal and explicit constraints; explicit "
-        "non-goals or unexpected scope; consistency with every resolved task-local "
-        "decision and no unapproved human-owned decisions; sufficiency and success of "
-        "configured checks; obvious local quality regressions; and whether the proposed "
-        "brief natural completion handoff leads with the outcome, gives only the "
-        "simplified details the user needs, and says what should happen next without "
-        "delegating checks, review, or committing back to the user.\n\n"
-        "<northstar_admission_packet>\n"
-        + json.dumps(packet, indent=2, ensure_ascii=False)
-        + "\n</northstar_admission_packet>\n\n"
-        f"Send one JSON object to `{command}` on stdin with exactly `fingerprint`, "
-        "`status` (`admitted` or `withheld`), and a non-empty `reasons` array. Use "
-        f"fingerprint `{evidence.fingerprint}`. If withheld, repair fixable problems "
-        "without asking the user, then attempt completion again. Any repository edit "
-        "invalidates this review."
     )
 
 

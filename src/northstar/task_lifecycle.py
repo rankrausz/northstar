@@ -18,6 +18,7 @@ from northstar.task_history import append_event
 from northstar.task_models import (
     ADMISSION_ADMITTED,
     ADMISSION_WITHHELD,
+    DECISION_RESOLUTION_FIELDS,
     LIFECYCLE_IMPLEMENTATION,
     LIFECYCLE_LIGHTWEIGHT,
     PHASE_ADMITTED,
@@ -31,7 +32,6 @@ from northstar.task_models import (
     TASK_VERSION,
     Admission,
     Decision,
-    DecisionPacket,
     Evidence,
     Task,
     StopBlocker,
@@ -191,7 +191,7 @@ def open_decision(
 def resolve_decision(
     repository: Repository, *, session_id: str, data: dict[str, Any]
 ) -> tuple[Task, bool]:
-    if not isinstance(data, dict) or set(data) != {"resolution"}:
+    if not isinstance(data, dict) or set(data) != set(DECISION_RESOLUTION_FIELDS):
         raise NorthstarError("decision resolution input must contain exactly `resolution`")
     resolution = data.get("resolution")
     if not isinstance(resolution, str) or not resolution.strip():
@@ -407,27 +407,6 @@ def store_terminal_withheld(
     return updated
 
 
-def render_decision_packet(packet: DecisionPacket) -> str:
-    options = "\n".join(f"- {option}" for option in packet.options)
-    return (
-        f"I need your call on one thing: {packet.decision}\n\n"
-        f"{packet.why_it_matters} {packet.why_this_belongs_to_human}\n\n"
-        "The meaningful options are:\n"
-        f"{options}\n\n"
-        f"I recommend {packet.recommendation}\n\n"
-        "A short reply is enough."
-    )
-
-
-def decision_packet_is_visible(packet: DecisionPacket, message: str) -> bool:
-    required = (
-        packet.decision,
-        packet.why_it_matters,
-        *packet.options,
-        packet.recommendation,
-        packet.why_this_belongs_to_human,
-    )
-    return all(value in message for value in required)
 
 
 def _prepare_lightweight_promotion(

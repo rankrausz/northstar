@@ -24,6 +24,7 @@ from northstar.core import (
     status,
 )
 from northstar.hooks import handle_hook, hook_failure
+from northstar.protocol import promotion_protocol, render_decision_message
 from northstar.tasks import (
     ADMISSION_ADMITTED,
     CHECK_NOT_VERIFIED,
@@ -38,9 +39,9 @@ from northstar.tasks import (
     PHASE_WITHHELD,
     archive_all_bypassed_tasks,
     inspect_tasks,
+    load_task,
     open_decision,
     record_intent,
-    render_decision_packet,
     resolve_decision,
 )
 
@@ -254,7 +255,7 @@ def _render_status(repository: Repository, config: Config) -> int:
                 print(f"  {reason}")
         if task.pending_decision is not None:
             print("Pending Decision Packet:")
-            for line in render_decision_packet(task.pending_decision.packet).splitlines():
+            for line in render_decision_message(task.pending_decision.packet).splitlines():
                 print(f"  {line}")
             if task.pending_decision.response is None:
                 print("Decision response: awaiting user")
@@ -350,11 +351,17 @@ def _task_intent(session_id: str) -> int:
     repository, _ = status(Path.cwd())
     with repository_lock(repository):
         _require_enabled(repository)
+        was_lightweight = (
+            load_task(repository, session_id).lifecycle == LIFECYCLE_LIGHTWEIGHT
+        )
         task, changed = record_intent(
             repository, session_id=session_id, data=data
         )
     action = "Recorded" if changed else "Intent already current for"
     print(f"{action} Northstar task {task.session_id}.")
+    if was_lightweight:
+        print()
+        print(promotion_protocol(task.session_id))
     return 0
 
 
@@ -372,7 +379,7 @@ def _decision_open(session_id: str) -> int:
     action = "Registered" if changed else "Decision Packet already pending for"
     print(f"{action} Northstar task {task.session_id}.")
     print()
-    print(render_decision_packet(decision.packet))
+    print(render_decision_message(decision.packet))
     return 0
 
 
