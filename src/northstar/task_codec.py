@@ -66,7 +66,7 @@ _CURRENT_RECORD_FIELDS = _REQUIRED_RECORD_FIELDS | frozenset(_ADDITIVE_DEFAULTS)
 
 
 def decode_task(data: dict[str, Any], path: Path) -> Task:
-    """Migrate a v1-v5 JSON record into the one current task representation."""
+    """Migrate a supported historical JSON record to the current representation."""
 
     if not isinstance(data, dict):
         raise NorthstarError(f"task state {path} must be a JSON object")
@@ -452,11 +452,12 @@ def _parse_check(data: Any, label: str) -> CheckEvidence:
 
 
 def _parse_evidence(data: Any, label: str) -> Evidence:
-    expected = {
+    historical = {
         "fingerprint", "collected_at", "proposed_final_message", "tracked_diff",
         "tracked_diff_truncated", "untracked_files", "checks",
     }
-    if not isinstance(data, dict) or set(data) != expected:
+    current = historical | {"untracked_file_count", "untracked_files_truncated"}
+    if not isinstance(data, dict) or set(data) not in (historical, current):
         raise NorthstarError(f"{label} is malformed")
     for field in ("fingerprint", "collected_at"):
         if not isinstance(data[field], str) or not data[field]:
@@ -468,11 +469,30 @@ def _parse_evidence(data: Any, label: str) -> Evidence:
         raise NorthstarError(f"{label}.tracked_diff_truncated must be a boolean")
     if not isinstance(data["untracked_files"], list) or not isinstance(data["checks"], list):
         raise NorthstarError(f"{label} file and check collections must be arrays")
+    untracked_count = data.get("untracked_file_count", len(data["untracked_files"]))
+    if (
+        isinstance(untracked_count, bool)
+        or not isinstance(untracked_count, int)
+        or untracked_count < len(data["untracked_files"])
+    ):
+        raise NorthstarError(f"{label}.untracked_file_count is invalid")
+    untracked_truncated = data.get("untracked_files_truncated", False)
+    if not isinstance(untracked_truncated, bool) or untracked_truncated != (
+        untracked_count > len(data["untracked_files"])
+    ):
+        raise NorthstarError(f"{label}.untracked_files_truncated is invalid")
     return Evidence(
         data["fingerprint"], data["collected_at"], data["proposed_final_message"],
         data["tracked_diff"], data["tracked_diff_truncated"],
-        tuple(_parse_untracked_file(item, f"{label}.untracked_files[{index}]") for index, item in enumerate(data["untracked_files"])),
-        tuple(_parse_check(item, f"{label}.checks[{index}]") for index, item in enumerate(data["checks"])),
+        tuple(
+            _parse_untracked_file(item, f"{label}.untracked_files[{index}]")
+            for index, item in enumerate(data["untracked_files"])
+        ),
+        untracked_count, untracked_truncated,
+        tuple(
+            _parse_check(item, f"{label}.checks[{index}]")
+            for index, item in enumerate(data["checks"])
+        ),
     )
 
 

@@ -298,6 +298,72 @@ class InitializationTests(RepositoryTestCase):
         self.assertFalse((root / ".northstar").exists())
         self.assertFalse((root / ".codex").exists())
 
+    def test_failure_after_first_write_rolls_back_new_files_and_directories(self) -> None:
+        root = self.make_repository()
+        real_atomic_write = atomic_write
+        call_count = 0
+
+        def fail_second_write(path: Path, payload: bytes, *, mode: int = 0o644) -> None:
+            nonlocal call_count
+            call_count += 1
+            if call_count == 2:
+                raise PermissionError("denied after first write")
+            real_atomic_write(path, payload, mode=mode)
+
+        with mock.patch("northstar.core.atomic_write", side_effect=fail_second_write):
+            with self.assertRaisesRegex(NorthstarError, "cannot write .codex/hooks.json"):
+                self.initialize(root)
+
+        self.assertFalse((root / ".northstar").exists())
+        self.assertFalse((root / ".codex").exists())
+
+    def test_failed_init_restores_existing_hooks_content_and_mode(self) -> None:
+        root = self.make_repository()
+        config_path = root / CONFIG_RELATIVE_PATH
+        config_path.parent.mkdir()
+        config_content = b'{"version": 1, "checks": []}\n'
+        config_path.write_bytes(config_content)
+        hooks_path = root / HOOKS_RELATIVE_PATH
+        hooks_path.parent.mkdir()
+        unrelated_group = {
+            "matcher": "Bash",
+            "hooks": [{"type": "command", "command": "./existing-hook"}],
+        }
+        legacy_group = json.loads(json.dumps(NORTHSTAR_HOOK_GROUPS["Stop"]))
+        legacy_group["hooks"][0].pop("statusMessage")
+        original_hooks = json.dumps(
+            {
+                "description": "Keep this",
+                "hooks": {
+                    "PostToolUse": [unrelated_group],
+                    "Stop": [legacy_group],
+                },
+            },
+            separators=(",", ":"),
+        ).encode()
+        hooks_path.write_bytes(original_hooks)
+        hooks_path.chmod(0o640)
+        real_atomic_write = atomic_write
+        call_count = 0
+
+        def fail_ignore_write(path: Path, payload: bytes, *, mode: int = 0o644) -> None:
+            nonlocal call_count
+            call_count += 1
+            if call_count == 2:
+                raise PermissionError("ignore write denied")
+            real_atomic_write(path, payload, mode=mode)
+
+        with mock.patch("northstar.core.atomic_write", side_effect=fail_ignore_write):
+            with self.assertRaisesRegex(
+                NorthstarError, "cannot write .northstar/tasks/.gitignore"
+            ):
+                self.initialize(root)
+
+        self.assertEqual(config_path.read_bytes(), config_content)
+        self.assertEqual(hooks_path.read_bytes(), original_hooks)
+        self.assertEqual(stat.S_IMODE(hooks_path.stat().st_mode), 0o640)
+        self.assertFalse((root / TASKS_RELATIVE_PATH).exists())
+
 
 class StatusTests(RepositoryTestCase):
     def test_reports_unstarted_repository_and_validates_checks(self) -> None:

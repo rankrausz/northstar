@@ -169,6 +169,13 @@ class InitResult:
         return bool(self.changed_paths)
 
 
+@dataclass(frozen=True)
+class _InitFileState:
+    existed: bool
+    content: bytes
+    mode: int
+
+
 _R = TypeVar("_R")
 _held_repository_locks = threading.local()
 
@@ -285,31 +292,45 @@ def initialize(cwd: Path) -> InitResult:
         hooks_path.parent,
         tasks_ignore_path.parent,
     )
+    original_files = {path: _capture_init_file(path) for path, _ in writes}
+    intended_files = dict(writes)
     created_directories: list[Path] = []
+    attempted_writes: list[Path] = []
+    action = "prepare initialization"
     try:
         for directory in directories:
             if not directory.exists():
+                action = f"create {directory.relative_to(repository.root)}"
                 directory.mkdir()
                 created_directories.append(directory)
-    except OSError as error:
-        _remove_empty_directories(created_directories)
-        relative = directory.relative_to(repository.root)
-        raise NorthstarError(f"cannot create {relative}: {error}") from error
-
-    try:
         for path, payload in writes:
-            atomic_write(path, payload)
-    except OSError as error:
-        _remove_empty_directories(created_directories)
-        relative = path.relative_to(repository.root)
-        raise NorthstarError(f"cannot write {relative}: {error}") from error
+            action = f"write {path.relative_to(repository.root)}"
+            attempted_writes.append(path)
+            original = original_files[path]
+            atomic_write(path, payload, mode=original.mode if original.existed else 0o644)
 
-    task_probe = TASKS_RELATIVE_PATH / ".northstar-task.json"
-    if not _is_ignored(repository, task_probe):
-        raise NorthstarError(
-            f"{TASKS_RELATIVE_PATH} is not ignored by Git; add an ignore rule "
-            "for Northstar task JSON files and run `northstar init` again"
+        action = f"verify {TASKS_RELATIVE_PATH} ignore rules"
+        task_probe = TASKS_RELATIVE_PATH / ".northstar-task.json"
+        if not _is_ignored(repository, task_probe):
+            raise NorthstarError(
+                f"{TASKS_RELATIVE_PATH} is not ignored by Git; add an ignore rule "
+                "for Northstar task JSON files and run `northstar init` again"
+            )
+    except BaseException as error:
+        rollback_errors = _rollback_initialization(
+            attempted_writes, original_files, intended_files, created_directories
         )
+        if rollback_errors:
+            detail = "; ".join(rollback_errors)
+            raise NorthstarError(
+                f"cannot {action}: {error}; initialization rollback was incomplete: "
+                f"{detail}"
+            ) from error
+        if isinstance(error, NorthstarError):
+            raise
+        if isinstance(error, OSError):
+            raise NorthstarError(f"cannot {action}: {error}") from error
+        raise
 
     return InitResult(
         root=repository.root,
@@ -780,12 +801,57 @@ def _json_bytes(data: dict[str, Any]) -> bytes:
     return (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
 
 
-def _remove_empty_directories(directories: list[Path]) -> None:
-    for directory in reversed(directories):
+def _capture_init_file(path: Path) -> _InitFileState:
+    if not path.exists():
+        return _InitFileState(existed=False, content=b"", mode=0o644)
+    try:
+        metadata = path.stat()
+        return _InitFileState(
+            existed=True,
+            content=path.read_bytes(),
+            mode=stat.S_IMODE(metadata.st_mode),
+        )
+    except OSError as error:
+        raise NorthstarError(f"cannot preserve pre-init state for {path}: {error}") from error
+
+
+def _rollback_initialization(
+    attempted_writes: list[Path],
+    original_files: dict[Path, _InitFileState],
+    intended_files: dict[Path, bytes],
+    created_directories: list[Path],
+) -> list[str]:
+    errors: list[str] = []
+    for path in reversed(attempted_writes):
+        original = original_files[path]
+        try:
+            if path.exists():
+                current = _capture_init_file(path)
+                if (
+                    original.existed
+                    and current.content == original.content
+                    and current.mode == original.mode
+                ):
+                    continue
+                if current.content != intended_files[path]:
+                    errors.append(
+                        f"did not alter {path} because it changed during initialization"
+                    )
+                    continue
+            if original.existed:
+                atomic_write(path, original.content, mode=original.mode)
+            else:
+                path.unlink(missing_ok=True)
+        except (OSError, NorthstarError) as error:
+            errors.append(f"could not restore {path}: {error}")
+    for directory in reversed(created_directories):
         try:
             directory.rmdir()
-        except OSError:
+        except FileNotFoundError:
             pass
+        except OSError as error:
+            errors.append(f"could not remove created directory {directory}: {error}")
+    return errors
 
 
 def _run(

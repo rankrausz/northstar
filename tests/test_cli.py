@@ -97,6 +97,7 @@ class CliTests(unittest.TestCase):
         self.assertEqual(exit_code, 1)
         self.assertIn("northstar: error:", errors.getvalue())
         self.assertIn("not initialized", errors.getvalue())
+        self.assertNotIn("Traceback", errors.getvalue())
 
     def test_second_init_reports_already_initialized(self) -> None:
         with mock.patch("northstar.core._verify_codex"):

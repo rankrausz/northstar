@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -9,12 +11,23 @@ from pathlib import Path
 from unittest import mock
 
 from northstar.admission import (
+    MAX_CHECK_OUTPUT_BYTES,
+    MAX_DIFF_BYTES,
+    MAX_UNTRACKED_CONTENT_BYTES,
     collect_evidence,
     record_agent_admission,
+    render_admission_request,
     run_check,
     snapshot_repository,
 )
-from northstar.core import Check, Config, CONFIG_RELATIVE_PATH, initialize, status
+from northstar.core import (
+    CONFIG_RELATIVE_PATH,
+    Check,
+    Config,
+    NorthstarError,
+    initialize,
+    status,
+)
 from northstar.hooks import handle_hook
 from northstar.tasks import (
     ADMISSION_ADMITTED,
@@ -134,6 +147,114 @@ class SnapshotAndCheckTests(AdmissionTestCase):
         self.assertIn("README.md", tracked.tracked_diff)
         self.assertEqual(untracked.untracked_files[0].path, "new.txt")
         self.assertEqual(untracked.untracked_files[0].content, "untracked\n")
+
+    def test_large_tracked_diff_preview_is_bounded_but_fingerprint_is_exact(self) -> None:
+        large_path = self.root / "large.txt"
+        size = MAX_DIFF_BYTES * 4
+        large_path.write_text("a" * size + "\n", encoding="utf-8")
+        self.commit_all("Add large tracked file")
+        starting_commit = self.git("rev-parse", "HEAD").stdout.strip()
+
+        first_content = "b" * size + "\n"
+        large_path.write_text(first_content, encoding="utf-8")
+        with mock.patch("northstar.admission.MAX_DIFF_BYTES", 64):
+            first = snapshot_repository(self.repository, starting_commit)
+        second_content = first_content[: size // 2] + "c" + first_content[size // 2 + 1 :]
+        large_path.write_text(second_content, encoding="utf-8")
+        with mock.patch("northstar.admission.MAX_DIFF_BYTES", 64):
+            second = snapshot_repository(self.repository, starting_commit)
+
+        self.assertTrue(first.tracked_diff_truncated)
+        self.assertLessEqual(len(first.tracked_diff.encode("utf-8")), 64)
+        self.assertEqual(first.tracked_diff, second.tracked_diff)
+        self.assertNotEqual(first.fingerprint, second.fingerprint)
+
+    def test_large_untracked_file_hash_is_exact_and_preview_is_bounded(self) -> None:
+        starting_commit = self.git("rev-parse", "HEAD").stdout.strip()
+        content = b"x" * (MAX_UNTRACKED_CONTENT_BYTES * 2)
+        path = self.root / "large-untracked.txt"
+        path.write_bytes(content)
+
+        first = snapshot_repository(self.repository, starting_commit)
+        item = first.untracked_files[0]
+
+        self.assertEqual(item.sha256, hashlib.sha256(content).hexdigest())
+        self.assertEqual(item.size_bytes, len(content))
+        self.assertEqual(len(item.content.encode("utf-8")), MAX_UNTRACKED_CONTENT_BYTES)
+        self.assertTrue(item.content_truncated)
+
+        changed = (
+            content[: MAX_UNTRACKED_CONTENT_BYTES + 10]
+            + b"y"
+            + content[MAX_UNTRACKED_CONTENT_BYTES + 11 :]
+        )
+        path.write_bytes(changed)
+        second = snapshot_repository(self.repository, starting_commit)
+        self.assertEqual(item.content, second.untracked_files[0].content)
+        self.assertNotEqual(first.fingerprint, second.fingerprint)
+
+    def test_binary_and_symlink_evidence_preserves_existing_semantics(self) -> None:
+        starting_commit = self.git("rev-parse", "HEAD").stdout.strip()
+        binary = b"before\0after"
+        (self.root / "binary.dat").write_bytes(binary)
+        os.symlink("README.md", self.root / "readme-link")
+
+        snapshot = snapshot_repository(self.repository, starting_commit)
+        by_path = {item.path: item for item in snapshot.untracked_files}
+
+        self.assertIsNone(by_path["binary.dat"].content)
+        self.assertEqual(by_path["binary.dat"].kind, "file")
+        self.assertEqual(by_path["binary.dat"].sha256, hashlib.sha256(binary).hexdigest())
+        self.assertEqual(by_path["readme-link"].kind, "symlink")
+        self.assertEqual(by_path["readme-link"].content, "README.md")
+
+    def test_untracked_file_change_during_streaming_is_rejected(self) -> None:
+        starting_commit = self.git("rev-parse", "HEAD").stdout.strip()
+        (self.root / "changing.txt").write_bytes(b"initial content")
+
+        with mock.patch("northstar.admission._metadata_changed", return_value=True):
+            with self.assertRaisesRegex(
+                NorthstarError, "untracked file changed while it was inspected"
+            ):
+                snapshot_repository(self.repository, starting_commit)
+
+    def test_untracked_metadata_and_prompt_packet_are_bounded(self) -> None:
+        self.start_task()
+        for index in range(3):
+            (self.root / f"untracked-{index}.txt").write_text(
+                f"content {index}\n", encoding="utf-8"
+            )
+        task = load_task(self.repository, "session-1")
+
+        with mock.patch("northstar.admission.MAX_UNTRACKED_FILES", 2):
+            updated, evidence = collect_evidence(
+                self.repository, self.config, task, proposed_final_message="Done"
+            )
+
+        self.assertEqual(evidence.untracked_file_count, 3)
+        self.assertEqual(len(evidence.untracked_files), 2)
+        self.assertTrue(evidence.untracked_files_truncated)
+        packet = render_admission_request(updated)
+        self.assertIn('"untracked_file_count": 3', packet)
+        self.assertIn('"untracked_files_truncated": true', packet)
+        self.assertNotIn("untracked-2.txt", packet)
+
+    def test_large_check_output_is_bounded(self) -> None:
+        evidence = run_check(
+            self.repository,
+            Check(
+                (
+                    sys.executable,
+                    "-c",
+                    f"import sys; sys.stdout.write('x' * {MAX_CHECK_OUTPUT_BYTES * 4})",
+                ),
+                5,
+            ),
+        )
+
+        self.assertEqual(evidence.state, CHECK_CONFIRMED_SUCCESS)
+        self.assertTrue(evidence.output_truncated)
+        self.assertLessEqual(len(evidence.stdout.encode("utf-8")), MAX_CHECK_OUTPUT_BYTES)
 
     def test_check_outcomes_distinguish_success_failure_timeout_and_missing(self) -> None:
         success = run_check(
