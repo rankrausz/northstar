@@ -22,6 +22,26 @@ Do not record hypothetical problems.
 **Northstar implication:** What capability or rule might address this, if any.
 -->
 
+### 2026-09-01 — Installed intent command required trial and error
+
+**Task:** Run the same isolated implementation task with Northstar enabled through the installed Codex hooks.
+
+**Observed behavior:** The prompt hook told Codex to send JSON to the intent command, but Codex first supplied the JSON as a positional argument, received an argument error, opened command help, and then retried the stdin-only command interactively. It recovered without user input, but needed three command attempts before the first edit.
+
+**Why it matters:** A mandatory protocol step added time, tokens, and failure surface before useful work without improving the task result.
+
+**Northstar implication:** Installed protocol instructions must be reliably executable by Codex as presented; direct handler and CLI tests are not sufficient evidence that the agent can perform the exchange efficiently.
+
+### 2026-09-01 — Admission expanded a correct task to stabilize its own check
+
+**Task:** Compare Codex alone with Codex plus Northstar on identical file-backed idempotency-store fixtures.
+
+**Observed behavior:** Both arms implemented the requested function and passed the six-test suite. In the enabled arm, Northstar's admission-time Python check created untracked bytecode, invalidated its own repository fingerprint, and withheld completion. Codex then inspected the installed Northstar implementation and added a separate `.gitignore` commit so admission could succeed; the raw arm had already finished cleanly without that repository change.
+
+**Why it matters:** Assurance added more than five minutes, roughly quadrupled input tokens, and expanded the diff without catching a defect in the requested work.
+
+**Northstar implication:** Evaluation must include checks with ordinary side effects and count integration-induced cleanup as overhead or unexpected scope, not as product value.
+
 ### 2026-09-01 — Internal protocol leaked into the conversation
 
 **Task:** Use Northstar while building Northstar through the Codex desktop app.
