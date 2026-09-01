@@ -21,6 +21,7 @@ EVENT_TYPES = frozenset(
         "evidence_collected",
         "admission_review_requested",
         "admission_recorded",
+        "stop_blocker_recorded",
     }
 )
 
@@ -39,6 +40,7 @@ AUDIT_FIELDS = {
     "evidence_collected": ("fingerprint",),
     "admission_review_requested": ("fingerprint",),
     "admission_recorded": ("fingerprint", "status"),
+    "stop_blocker_recorded": ("fingerprint", "kind"),
 }
 LEGACY_DETAIL_FIELDS = {
     "intent_recorded": ("intent",),

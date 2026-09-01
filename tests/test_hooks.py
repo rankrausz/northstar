@@ -308,6 +308,103 @@ class HookTests(unittest.TestCase):
         self.assertIn("exceeds 1200 characters", response["reason"])
         self.assertIsNone(load_task(repository, "session-1").evidence)
 
+    def test_repeated_invalid_handoff_records_terminal_withheld_result(self) -> None:
+        handle_hook(
+            "UserPromptSubmit",
+            self.payload(
+                "UserPromptSubmit", turn_id="turn-1", prompt="Implement feature"
+            ),
+        )
+        repository = initialize_repository(self.root)
+        record_intent(repository, session_id="session-1", data=self.intent())
+
+        first = handle_hook(
+            "Stop",
+            self.payload(
+                "Stop",
+                turn_id="turn-1",
+                stop_hook_active=False,
+                last_assistant_message="",
+            ),
+        )
+        terminal = handle_hook(
+            "Stop",
+            self.payload(
+                "Stop",
+                turn_id="turn-1",
+                stop_hook_active=True,
+                last_assistant_message="",
+            ),
+        )
+
+        self.assertEqual(first["decision"], "block")
+        self.assertNotIn("decision", terminal)
+        self.assertIn("not admitted", terminal["systemMessage"])
+        task = load_task(repository, "session-1")
+        self.assertEqual(task.admission.status, "withheld")
+        self.assertEqual(task.stop_blocker.kind, "invalid_handoff")
+
+        repaired = handle_hook(
+            "Stop",
+            self.payload(
+                "Stop",
+                turn_id="turn-1",
+                stop_hook_active=True,
+                last_assistant_message=self.completion_handoff(),
+            ),
+        )
+
+        self.assertEqual(repaired["decision"], "block")
+        self.assertIn("northstar_admission_packet", repaired["reason"])
+        refreshed = load_task(repository, "session-1")
+        self.assertIsNone(refreshed.admission)
+        self.assertEqual(refreshed.stop_blocker.kind, "missing_admission_record")
+
+    def test_repeated_stale_intent_protocol_blocker_terminates(self) -> None:
+        handle_hook(
+            "UserPromptSubmit",
+            self.payload(
+                "UserPromptSubmit", turn_id="turn-1", prompt="Implement feature"
+            ),
+        )
+        repository = initialize_repository(self.root)
+        record_intent(repository, session_id="session-1", data=self.intent())
+        handle_hook(
+            "UserPromptSubmit",
+            self.payload(
+                "UserPromptSubmit",
+                turn_id="turn-2",
+                prompt="Also preserve the public API",
+            ),
+        )
+
+        first = handle_hook(
+            "Stop",
+            self.payload(
+                "Stop",
+                turn_id="turn-2",
+                stop_hook_active=False,
+                last_assistant_message=self.completion_handoff(),
+            ),
+        )
+        terminal = handle_hook(
+            "Stop",
+            self.payload(
+                "Stop",
+                turn_id="turn-2",
+                stop_hook_active=True,
+                last_assistant_message=self.completion_handoff(),
+            ),
+        )
+
+        self.assertEqual(first["decision"], "block")
+        self.assertIn("sparse intent", first["reason"])
+        self.assertNotIn("decision", terminal)
+        self.assertEqual(
+            load_task(repository, "session-1").stop_blocker.kind,
+            "missing_intent",
+        )
+
     def test_completion_is_blocked_until_agent_commits_task_changes(self) -> None:
         handle_hook(
             "UserPromptSubmit",
@@ -335,6 +432,139 @@ class HookTests(unittest.TestCase):
         task = load_task(repository, "session-1")
         self.assertIsNone(task.evidence)
         self.assertIsNone(task.admission)
+
+    def test_unwritable_git_dirty_tree_stop_loop_terminates_truthfully(self) -> None:
+        handle_hook(
+            "UserPromptSubmit",
+            self.payload(
+                "UserPromptSubmit", turn_id="turn-1", prompt="Implement feature"
+            ),
+        )
+        repository = initialize_repository(self.root)
+        record_intent(repository, session_id="session-1", data=self.intent())
+        (self.root / "feature.txt").write_text("done\n", encoding="utf-8")
+
+        first = handle_hook(
+            "Stop",
+            self.payload(
+                "Stop",
+                turn_id="turn-1",
+                stop_hook_active=False,
+                last_assistant_message=self.completion_handoff(),
+            ),
+        )
+        # This unchanged dirty state is what remains after Git cannot create
+        # index.lock in unwritable metadata.
+        second = handle_hook(
+            "Stop",
+            self.payload(
+                "Stop",
+                turn_id="turn-1",
+                stop_hook_active=True,
+                last_assistant_message=self.completion_handoff(),
+            ),
+        )
+        third = handle_hook(
+            "Stop",
+            self.payload(
+                "Stop",
+                turn_id="turn-1",
+                stop_hook_active=True,
+                last_assistant_message=self.completion_handoff(),
+            ),
+        )
+
+        self.assertEqual(first["decision"], "block")
+        self.assertIn("working tree is dirty", first["reason"])
+        for terminal in (second, third):
+            self.assertNotIn("decision", terminal)
+            self.assertIn("not admitted", terminal["systemMessage"])
+            self.assertIn(
+                "did not complete successfully", terminal["systemMessage"]
+            )
+        task = load_task(repository, "session-1")
+        self.assertEqual(task.admission.status, "withheld")
+        self.assertEqual(task.admission.source, "protocol")
+        self.assertEqual(task.stop_blocker.kind, "dirty_working_tree")
+
+    def test_changed_dirty_repository_starts_a_fresh_stop_attempt(self) -> None:
+        handle_hook(
+            "UserPromptSubmit",
+            self.payload(
+                "UserPromptSubmit", turn_id="turn-1", prompt="Implement feature"
+            ),
+        )
+        repository = initialize_repository(self.root)
+        record_intent(repository, session_id="session-1", data=self.intent())
+        feature = self.root / "feature.txt"
+        feature.write_text("first attempt\n", encoding="utf-8")
+        first = handle_hook(
+            "Stop",
+            self.payload(
+                "Stop",
+                turn_id="turn-1",
+                stop_hook_active=False,
+                last_assistant_message=self.completion_handoff(),
+            ),
+        )
+        first_fingerprint = load_task(repository, "session-1").stop_blocker.fingerprint
+
+        feature.write_text("repaired attempt\n", encoding="utf-8")
+        changed = handle_hook(
+            "Stop",
+            self.payload(
+                "Stop",
+                turn_id="turn-1",
+                stop_hook_active=True,
+                last_assistant_message=self.completion_handoff(),
+            ),
+        )
+
+        self.assertEqual(first["decision"], "block")
+        self.assertEqual(changed["decision"], "block")
+        self.assertNotIn("systemMessage", changed)
+        task = load_task(repository, "session-1")
+        self.assertNotEqual(task.stop_blocker.fingerprint, first_fingerprint)
+        self.assertIsNone(task.admission)
+
+    def test_repaired_invalid_handoff_starts_admission_without_repository_change(
+        self,
+    ) -> None:
+        handle_hook(
+            "UserPromptSubmit",
+            self.payload(
+                "UserPromptSubmit", turn_id="turn-1", prompt="Implement feature"
+            ),
+        )
+        repository = initialize_repository(self.root)
+        record_intent(repository, session_id="session-1", data=self.intent())
+        (self.root / "feature.txt").write_text("done\n", encoding="utf-8")
+        self.git("add", "feature.txt")
+        self.git("commit", "--quiet", "-m", "Implement feature")
+
+        invalid = handle_hook(
+            "Stop",
+            self.payload(
+                "Stop",
+                turn_id="turn-1",
+                stop_hook_active=False,
+                last_assistant_message="",
+            ),
+        )
+        repaired = handle_hook(
+            "Stop",
+            self.payload(
+                "Stop",
+                turn_id="turn-1",
+                stop_hook_active=True,
+                last_assistant_message=self.completion_handoff(),
+            ),
+        )
+
+        self.assertEqual(invalid["decision"], "block")
+        self.assertEqual(repaired["decision"], "block")
+        self.assertIn("northstar_admission_packet", repaired["reason"])
+        self.assertNotIn("systemMessage", repaired)
 
     def test_edit_is_denied_until_intent_is_current_then_allowed(self) -> None:
         handle_hook(

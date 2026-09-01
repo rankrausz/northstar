@@ -11,7 +11,7 @@ from northstar.admission import (
     collect_evidence,
     deterministic_blockers,
     mark_review_requested,
-    record_withheld,
+    record_terminal_withheld,
     render_admission_request,
     snapshot_repository,
 )
@@ -29,8 +29,12 @@ from northstar.tasks import (
     ADMISSION_ADMITTED,
     ADMISSION_WITHHELD,
     LIFECYCLE_LIGHTWEIGHT,
+    StopBlocker,
+    Task,
+    clear_stop_blocker,
     decision_packet_is_visible,
     load_task,
+    record_stop_blocker,
     render_decision_packet,
     start_or_update_task,
 )
@@ -235,93 +239,128 @@ def _handle_stop(
         return {}
     pending_decision = task.pending_decision
     if pending_decision is not None:
+        current = snapshot_repository(repository, task.starting_commit)
         if pending_decision.response is not None:
             command = (
                 "northstar decision resolve --session-id "
                 + shlex.quote(task.session_id)
             )
-            return {
-                "decision": "block",
-                "reason": (
-                    "Northstar retained the user's decision response, but no resolution "
-                    f"was recorded. Send `{{\"resolution\": \"...\"}}` to `{command}` "
-                    "on stdin, refresh sparse intent, and continue the task."
+            reason = "the retained decision response has not been resolved"
+            return _continue_or_withhold(
+                repository,
+                task=task,
+                fingerprint=current.fingerprint,
+                stop_hook_active=stop_hook_active,
+                kind="unresolved_decision_response",
+                reasons=(reason,),
+                corrective_guidance=(
+                    "Northstar withheld completion because the retained decision "
+                    "response has not been resolved. Send "
+                    f"`{{\"resolution\": \"...\"}}` to `{command}` on stdin, refresh "
+                    "sparse intent, and continue the task."
                 ),
-            }
+            )
         if proposed_message is not None and decision_packet_is_visible(
             pending_decision.packet, proposed_message
         ):
+            clear_stop_blocker(repository, session_id=task.session_id)
             return {}
-        return {
-            "decision": "block",
-            "reason": (
-                "Northstar recognizes this as a decision pause, but the proposed response "
-                "does not communicate all of the registered decision's important content. "
-                "Present this concise version naturally without attempting completion:\n\n"
-                + render_decision_packet(pending_decision.packet)
-            ),
-        }
-
-    current = snapshot_repository(repository, task.starting_commit)
-    admission = task.admission
-    if (
-        stop_hook_active
-        and admission is not None
-        and admission.status == ADMISSION_WITHHELD
-        and admission.fingerprint == current.fingerprint
-    ):
-        return {
-            "systemMessage": (
-                "Northstar withheld completion for the current repository state: "
-                + "; ".join(admission.reasons)
-            )
-        }
-
-    if (
-        stop_hook_active
-        and admission is None
-        and task.review_requested_fingerprint == current.fingerprint
-    ):
-        reason = "the admission continuation ended without recording a review result"
-        record_withheld(
+        reason = "the decision pause omits registered decision content"
+        return _continue_or_withhold(
             repository,
             task=task,
             fingerprint=current.fingerprint,
+            stop_hook_active=stop_hook_active,
+            kind="invalid_decision_pause",
             reasons=(reason,),
-            source="protocol",
+            corrective_guidance=(
+                "Northstar withheld this decision pause because the proposed response "
+                "does not communicate all registered decision content. Present this "
+                "concise version naturally without attempting completion:\n\n"
+                + render_decision_packet(pending_decision.packet)
+            ),
         )
-        return {"systemMessage": f"Northstar withheld completion: {reason}."}
+
+    current = snapshot_repository(repository, task.starting_commit)
+    admission = task.admission
+    if not task.intent_is_current:
+        reason = "the sparse intent is missing or stale"
+        return _continue_or_withhold(
+            repository,
+            task=task,
+            fingerprint=current.fingerprint,
+            stop_hook_active=stop_hook_active,
+            kind="missing_intent",
+            reasons=(reason,),
+            corrective_guidance=(
+                "Northstar withheld completion because the sparse intent is missing or "
+                "stale. Record the current four-field intent and continue the task."
+            ),
+        )
 
     handoff_problem = _completion_handoff_problem(proposed_message)
     if handoff_problem is not None:
-        return {
-            "decision": "block",
-            "reason": (
+        return _continue_or_withhold(
+            repository,
+            task=task,
+            fingerprint=current.fingerprint,
+            stop_hook_active=stop_hook_active,
+            kind="invalid_handoff",
+            reasons=(handoff_problem,),
+            corrective_guidance=(
                 "Northstar withheld completion because the proposed final response "
                 f"does not satisfy the completion handoff contract: {handoff_problem}. "
                 "Respond briefly and naturally: lead with the outcome, include only the "
                 "simplified details the user needs, and say what should happen next."
             ),
-        }
+        )
 
     if not working_tree_is_clean(repository):
-        return {
-            "decision": "block",
-            "reason": (
+        reason = "the working tree is dirty and the task changes are not committed"
+        return _continue_or_withhold(
+            repository,
+            task=task,
+            fingerprint=current.fingerprint,
+            stop_hook_active=stop_hook_active,
+            kind="dirty_working_tree",
+            reasons=(reason,),
+            corrective_guidance=(
                 "Northstar withheld completion because the working tree is dirty. "
                 "Perform the relevant checks and final review, commit the task changes, "
                 "and attempt completion again without asking the user to do that work."
             ),
-        }
+        )
 
     if (
         admission is not None
-        and admission.status == ADMISSION_ADMITTED
         and admission.fingerprint == current.fingerprint
         and task.evidence is not None
         and task.evidence.proposed_final_message == proposed_message
     ):
-        return {}
+        if admission.status == ADMISSION_ADMITTED:
+            clear_stop_blocker(repository, session_id=task.session_id)
+            return {}
+        if admission.source == "agent":
+            return _terminal_warning(admission.reasons)
+
+    if (
+        admission is None
+        and task.review_requested_fingerprint == current.fingerprint
+    ):
+        reason = "the admission continuation ended without recording a review result"
+        return _continue_or_withhold(
+            repository,
+            task=task,
+            fingerprint=current.fingerprint,
+            stop_hook_active=stop_hook_active,
+            kind="missing_admission_record",
+            reasons=(reason,),
+            corrective_guidance=(
+                "Northstar withheld completion because the requested admission review "
+                "was not recorded. Record an explicit admitted or withheld result for "
+                "the current packet, then attempt completion again."
+            ),
+        )
 
     task, evidence = collect_evidence(
         repository,
@@ -331,26 +370,80 @@ def _handle_stop(
     )
     blockers = deterministic_blockers(task)
     if blockers:
-        record_withheld(
+        return _continue_or_withhold(
             repository,
             task=task,
             fingerprint=evidence.fingerprint,
+            stop_hook_active=stop_hook_active,
+            kind="deterministic_evidence",
             reasons=blockers,
             source="deterministic",
-        )
-        return {
-            "decision": "block",
-            "reason": (
+            corrective_guidance=(
                 "Northstar withheld completion because current deterministic evidence "
                 "is insufficient or failed:\n- "
                 + "\n- ".join(blockers)
                 + "\nRepair fixable problems without asking the user, then attempt "
                 "completion again."
             ),
-        }
+        )
 
     task = mark_review_requested(repository, task)
+    record_stop_blocker(
+        repository,
+        session_id=task.session_id,
+        blocker=StopBlocker(
+            fingerprint=evidence.fingerprint,
+            kind="missing_admission_record",
+            reasons=(
+                "the admission continuation ended without recording a review result",
+            ),
+        ),
+    )
     return {"decision": "block", "reason": render_admission_request(task)}
+
+
+def _continue_or_withhold(
+    repository: Repository,
+    *,
+    task: Task,
+    fingerprint: str,
+    stop_hook_active: bool,
+    kind: str,
+    reasons: tuple[str, ...],
+    corrective_guidance: str,
+    source: str = "protocol",
+) -> dict[str, Any]:
+    blocker = StopBlocker(fingerprint=fingerprint, kind=kind, reasons=reasons)
+    if (
+        task.admission is not None
+        and task.admission.status == ADMISSION_WITHHELD
+        and task.admission.fingerprint == fingerprint
+        and task.stop_blocker == blocker
+    ):
+        return _terminal_warning(reasons)
+    if stop_hook_active and task.stop_blocker == blocker:
+        record_terminal_withheld(
+            repository,
+            task=task,
+            blocker=blocker,
+            source=source,
+        )
+        return _terminal_warning(reasons)
+    record_stop_blocker(
+        repository, session_id=task.session_id, blocker=blocker
+    )
+    return {"decision": "block", "reason": corrective_guidance}
+
+
+def _terminal_warning(reasons: tuple[str, ...]) -> dict[str, str]:
+    return {
+        "systemMessage": (
+            "Warning: Northstar withheld completion after an unchanged Stop "
+            "continuation returned with the same unresolved blocker. This result was "
+            "not admitted and the task did not complete successfully: "
+            + "; ".join(reasons)
+        )
+    }
 
 
 def _completion_handoff_problem(message: str | None) -> str | None:

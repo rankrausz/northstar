@@ -399,11 +399,15 @@ class StopAdmissionTests(AdmissionTestCase):
         response = self.stop(active=True)
 
         self.assertIn("systemMessage", response)
+        self.assertIn("not admitted", response["systemMessage"])
+        self.assertIn("did not complete successfully", response["systemMessage"])
         task = load_task(self.repository, "session-1")
         self.assertEqual(task.admission.status, ADMISSION_WITHHELD)
         self.assertEqual(task.admission.source, "protocol")
 
-    def test_failing_configured_check_is_withheld_before_semantic_review(self) -> None:
+    def test_failing_check_gets_one_repair_continuation_before_terminal_withholding(
+        self,
+    ) -> None:
         self.set_checks(
             [
                 {
@@ -422,8 +426,50 @@ class StopAdmissionTests(AdmissionTestCase):
         self.assertIn(CHECK_CONFIRMED_FAILURE, response["reason"])
         self.assertNotIn("northstar_admission_packet", response["reason"])
         task = load_task(self.repository, "session-1")
+        self.assertIsNone(task.admission)
+        self.assertEqual(task.stop_blocker.kind, "deterministic_evidence")
+
+        terminal = self.stop(active=True)
+
+        self.assertNotIn("decision", terminal)
+        self.assertIn("systemMessage", terminal)
+        self.assertIn("did not complete successfully", terminal["systemMessage"])
+        task = load_task(self.repository, "session-1")
         self.assertEqual(task.admission.status, ADMISSION_WITHHELD)
         self.assertEqual(task.admission.source, "deterministic")
+
+    def test_deterministic_failure_repair_preserves_the_ordinary_review_loop(
+        self,
+    ) -> None:
+        self.set_checks(
+            [
+                {
+                    "command": [sys.executable, "-c", "raise SystemExit(4)"],
+                    "timeout_seconds": 5,
+                }
+            ]
+        )
+        self.start_task()
+        (self.root / "feature.txt").write_text("weekly\n", encoding="utf-8")
+        self.commit_all("Implement weekly recurrence")
+        first = self.stop(active=False)
+        self.assertIn(CHECK_CONFIRMED_FAILURE, first["reason"])
+
+        self.set_checks(
+            [
+                {
+                    "command": [sys.executable, "-c", "raise SystemExit(0)"],
+                    "timeout_seconds": 5,
+                }
+            ]
+        )
+        repaired = self.stop(active=True)
+
+        self.assertEqual(repaired["decision"], "block")
+        self.assertIn("northstar_admission_packet", repaired["reason"])
+        task = load_task(self.repository, "session-1")
+        self.assertIsNone(task.admission)
+        self.assertEqual(task.stop_blocker.kind, "missing_admission_record")
 
 
 if __name__ == "__main__":

@@ -34,6 +34,7 @@ from northstar.task_models import (
     DecisionPacket,
     Evidence,
     Task,
+    StopBlocker,
     UserMessage,
 )
 from northstar.task_store import (
@@ -87,6 +88,7 @@ def start_or_update_task(
             evidence=None,
             admission=None,
             review_requested_fingerprint=None,
+            stop_blocker=None,
             events=events,
         )
         write_task(repository, updated)
@@ -109,6 +111,7 @@ def start_or_update_task(
         evidence=None,
         admission=None,
         review_requested_fingerprint=None,
+        stop_blocker=None,
         events=append_event((), "session_started", turn_id=turn_id),
     )
     write_task(repository, task)
@@ -142,6 +145,7 @@ def record_intent(
         evidence=None,
         admission=None,
         review_requested_fingerprint=None,
+        stop_blocker=None,
         events=append_event(task.events, event_type, message_count=message_count),
     )
     try:
@@ -176,6 +180,7 @@ def open_decision(
         evidence=None,
         admission=None,
         review_requested_fingerprint=None,
+        stop_blocker=None,
         events=append_event(task.events, "decision_opened"),
     )
     write_task(repository, updated)
@@ -215,6 +220,7 @@ def resolve_decision(
         evidence=None,
         admission=None,
         review_requested_fingerprint=None,
+        stop_blocker=None,
         events=append_event(task.events, "decision_resolved"),
     )
     write_task(repository, updated)
@@ -281,6 +287,115 @@ def store_admission(
         phase=PHASE_ADMITTED if admission.status == ADMISSION_ADMITTED else PHASE_WITHHELD,
         admission=admission,
         review_requested_fingerprint=None,
+        stop_blocker=None,
+        events=append_event(
+            task.events,
+            "admission_recorded",
+            fingerprint=admission.fingerprint,
+            status=admission.status,
+        ),
+    )
+    write_task(repository, updated)
+    return updated
+
+
+@locked_repository_operation
+def record_stop_blocker(
+    repository: Repository, *, session_id: str, blocker: StopBlocker
+) -> Task:
+    task = load_task(repository, session_id)
+    if task.stop_blocker == blocker and task.admission is None:
+        return task
+    review_is_current = task.review_requested_fingerprint == blocker.fingerprint
+    if task.pending_decision is not None:
+        phase = (
+            PHASE_AWAITING_DECISION
+            if task.pending_decision.response is None
+            else PHASE_RESOLVING_DECISION
+        )
+    elif not task.intent_is_current:
+        phase = PHASE_AWAITING_INTENT
+    else:
+        phase = PHASE_AWAITING_ADMISSION if review_is_current else PHASE_EXECUTING
+    updated = replace(
+        task,
+        version=TASK_VERSION,
+        phase=phase,
+        admission=None,
+        review_requested_fingerprint=(
+            task.review_requested_fingerprint if review_is_current else None
+        ),
+        stop_blocker=blocker,
+        events=append_event(
+            task.events,
+            "stop_blocker_recorded",
+            fingerprint=blocker.fingerprint,
+            kind=blocker.kind,
+        ),
+    )
+    write_task(repository, updated)
+    return updated
+
+
+@locked_repository_operation
+def clear_stop_blocker(repository: Repository, *, session_id: str) -> Task:
+    task = load_task(repository, session_id)
+    if task.stop_blocker is None:
+        return task
+    admission = task.admission
+    if (
+        admission is not None
+        and admission.status == ADMISSION_WITHHELD
+        and admission.fingerprint == task.stop_blocker.fingerprint
+        and admission.reasons == task.stop_blocker.reasons
+    ):
+        admission = None
+    updated = replace(
+        task,
+        version=TASK_VERSION,
+        admission=admission,
+        stop_blocker=None,
+    )
+    write_task(repository, updated)
+    return updated
+
+
+@locked_repository_operation
+def store_terminal_withheld(
+    repository: Repository,
+    *,
+    session_id: str,
+    blocker: StopBlocker,
+    recorded_at: str,
+    source: str,
+) -> Task:
+    task = load_task(repository, session_id)
+    admission = Admission(
+        fingerprint=blocker.fingerprint,
+        status=ADMISSION_WITHHELD,
+        reasons=blocker.reasons,
+        recorded_at=recorded_at,
+        source=source,
+    )
+    if task.admission == admission and task.stop_blocker == blocker:
+        return task
+    if task.pending_decision is not None:
+        phase = (
+            PHASE_AWAITING_DECISION
+            if task.pending_decision.response is None
+            else PHASE_RESOLVING_DECISION
+        )
+    elif not task.intent_is_current:
+        phase = PHASE_AWAITING_INTENT
+    else:
+        phase = PHASE_WITHHELD
+    updated = replace(
+        task,
+        version=TASK_VERSION,
+        phase=phase,
+        admission=admission,
+        review_requested_fingerprint=None,
+        stop_blocker=blocker,
         events=append_event(
             task.events,
             "admission_recorded",

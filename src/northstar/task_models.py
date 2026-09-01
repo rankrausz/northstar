@@ -6,8 +6,8 @@ from dataclasses import dataclass
 from typing import Any
 
 
-TASK_VERSION = 4
-SUPPORTED_TASK_VERSIONS = frozenset({1, 2, 3, 4})
+TASK_VERSION = 5
+SUPPORTED_TASK_VERSIONS = frozenset({1, 2, 3, 4, 5})
 
 INTENT_FIELDS = (
     "goal",
@@ -202,6 +202,20 @@ class Admission:
 
 
 @dataclass(frozen=True)
+class StopBlocker:
+    fingerprint: str
+    kind: str
+    reasons: tuple[str, ...]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "fingerprint": self.fingerprint,
+            "kind": self.kind,
+            "reasons": list(self.reasons),
+        }
+
+
+@dataclass(frozen=True)
 class Task:
     version: int
     session_id: str
@@ -218,6 +232,7 @@ class Task:
     evidence: Evidence | None
     admission: Admission | None
     review_requested_fingerprint: str | None
+    stop_blocker: StopBlocker | None
     events: tuple[dict[str, Any], ...]
 
     @property

@@ -1,0 +1,30 @@
+{
+  "admission": null,
+  "events": [
+    {
+      "sequence": 1,
+      "turn_id": "turn-1",
+      "type": "session_started"
+    }
+  ],
+  "evidence": null,
+  "intent": null,
+  "intent_message_count": 0,
+  "lifecycle": "lightweight",
+  "original_prompt": "What should we implement after truthful Stop termination?",
+  "pending_decision": null,
+  "phase": "lightweight",
+  "resolved_decisions": [],
+  "review_requested_fingerprint": null,
+  "session_id": "frozen-task-state-v5",
+  "starting_commit": "c897019591e050b19bad10210f2cae991251b4bd",
+  "stop_blocker": null,
+  "user_messages": [
+    {
+      "prompt": "What should we implement after truthful Stop termination?",
+      "turn_id": "turn-1"
+    }
+  ],
+  "version": 5,
+  "working_tree_clean": false
+}

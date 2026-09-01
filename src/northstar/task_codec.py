@@ -33,6 +33,7 @@ from northstar.task_models import (
     Evidence,
     Intent,
     Task,
+    StopBlocker,
     UntrackedFileEvidence,
     UserMessage,
 )
@@ -59,12 +60,13 @@ _ADDITIVE_DEFAULTS: dict[str, Any] = {
     "evidence": None,
     "admission": None,
     "review_requested_fingerprint": None,
+    "stop_blocker": None,
 }
 _CURRENT_RECORD_FIELDS = _REQUIRED_RECORD_FIELDS | frozenset(_ADDITIVE_DEFAULTS)
 
 
 def decode_task(data: dict[str, Any], path: Path) -> Task:
-    """Migrate a v1-v4 JSON record into the one current task representation."""
+    """Migrate a v1-v5 JSON record into the one current task representation."""
 
     if not isinstance(data, dict):
         raise NorthstarError(f"task state {path} must be a JSON object")
@@ -119,6 +121,9 @@ def encode_task(task: Task) -> dict[str, Any]:
         "evidence": None if task.evidence is None else task.evidence.to_dict(),
         "admission": None if task.admission is None else task.admission.to_dict(),
         "review_requested_fingerprint": task.review_requested_fingerprint,
+        "stop_blocker": (
+            None if task.stop_blocker is None else task.stop_blocker.to_dict()
+        ),
         "events": [dict(event) for event in task.events],
     }
 
@@ -238,14 +243,20 @@ def validate_task(task: Task, path: Path) -> None:
             raise NorthstarError(
                 f"{path} resolved decisions must contain a response and resolution"
             )
-    if task.evidence is None and (
-        task.admission is not None or task.review_requested_fingerprint is not None
+    if task.evidence is None and task.review_requested_fingerprint is not None:
+        raise NorthstarError(f"{path} has admission state without evidence")
+    if (
+        task.evidence is None
+        and task.admission is not None
+        and task.admission.source != "protocol"
     ):
         raise NorthstarError(f"{path} has admission state without evidence")
     if task.evidence is not None:
         _parse_evidence(task.evidence.to_dict(), f"{path} evidence")
-        if task.admission is not None and (
-            task.admission.fingerprint != task.evidence.fingerprint
+        if (
+            task.admission is not None
+            and task.admission.source != "protocol"
+            and task.admission.fingerprint != task.evidence.fingerprint
         ):
             raise NorthstarError(f"{path} admission does not match its evidence")
         if task.review_requested_fingerprint is not None and (
@@ -254,6 +265,14 @@ def validate_task(task: Task, path: Path) -> None:
             raise NorthstarError(f"{path} review request does not match its evidence")
     if task.admission is not None:
         _parse_admission(task.admission.to_dict(), f"{path} admission")
+    if task.stop_blocker is not None:
+        _parse_stop_blocker(task.stop_blocker.to_dict(), f"{path} stop_blocker")
+        if task.admission is not None and (
+            task.admission.status == ADMISSION_ADMITTED
+            or task.admission.fingerprint != task.stop_blocker.fingerprint
+            or task.admission.reasons != task.stop_blocker.reasons
+        ):
+            raise NorthstarError(f"{path} admission disagrees with its stop blocker")
     if task.review_requested_fingerprint is not None and (
         not isinstance(task.review_requested_fingerprint, str)
         or not task.review_requested_fingerprint
@@ -264,7 +283,12 @@ def validate_task(task: Task, path: Path) -> None:
     if task.lifecycle == LIFECYCLE_LIGHTWEIGHT:
         if task.intent is not None or task.pending_decision is not None:
             raise NorthstarError(f"{path} lightweight session has managed task state")
-        if task.resolved_decisions or task.evidence is not None or task.admission is not None:
+        if (
+            task.resolved_decisions
+            or task.evidence is not None
+            or task.admission is not None
+            or task.stop_blocker is not None
+        ):
             raise NorthstarError(f"{path} lightweight session has completion state")
     expected_phase = _expected_phase(task)
     if task.phase != expected_phase:
@@ -297,6 +321,12 @@ def _decode_current_record(data: dict[str, Any], path: Path) -> Task:
     evidence = None if raw_evidence is None else _parse_evidence(raw_evidence, f"{path} evidence")
     raw_admission = data["admission"]
     admission = None if raw_admission is None else _parse_admission(raw_admission, f"{path} admission")
+    raw_stop_blocker = data["stop_blocker"]
+    stop_blocker = (
+        None
+        if raw_stop_blocker is None
+        else _parse_stop_blocker(raw_stop_blocker, f"{path} stop_blocker")
+    )
     return Task(
         version=TASK_VERSION,
         session_id=session_id,
@@ -316,6 +346,7 @@ def _decode_current_record(data: dict[str, Any], path: Path) -> Task:
         evidence=evidence,
         admission=admission,
         review_requested_fingerprint=data["review_requested_fingerprint"],
+        stop_blocker=stop_blocker,
         events=data["events"],
     )
 
@@ -465,6 +496,21 @@ def _parse_admission(data: Any, label: str) -> Admission:
     return Admission(
         data["fingerprint"], data["status"], tuple(reasons), data["recorded_at"], data["source"]
     )
+
+
+def _parse_stop_blocker(data: Any, label: str) -> StopBlocker:
+    expected = {"fingerprint", "kind", "reasons"}
+    if not isinstance(data, dict) or set(data) != expected:
+        raise NorthstarError(f"{label} is malformed")
+    for field in ("fingerprint", "kind"):
+        if not isinstance(data[field], str) or not data[field]:
+            raise NorthstarError(f"{label}.{field} must be a non-empty string")
+    reasons = data["reasons"]
+    if not isinstance(reasons, list) or not reasons or any(
+        not isinstance(reason, str) or not reason.strip() for reason in reasons
+    ):
+        raise NorthstarError(f"{label}.reasons must contain concise reasons")
+    return StopBlocker(data["fingerprint"], data["kind"], tuple(reasons))
 
 
 def _expected_phase(task: Task) -> str:

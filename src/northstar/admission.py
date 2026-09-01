@@ -30,11 +30,13 @@ from northstar.tasks import (
     CheckEvidence,
     Evidence,
     Task,
+    StopBlocker,
     UntrackedFileEvidence,
     load_task,
     request_admission_review,
     store_admission,
     store_evidence,
+    store_terminal_withheld,
 )
 
 
@@ -331,24 +333,21 @@ def record_agent_admission(
     )
 
 
-@locked_repository_operation
-def record_withheld(
+def record_terminal_withheld(
     repository: Repository,
     *,
     task: Task,
-    fingerprint: str,
-    reasons: tuple[str, ...],
+    blocker: StopBlocker,
     source: str,
 ) -> Task:
-    admission = Admission(
-        fingerprint=fingerprint,
-        status=ADMISSION_WITHHELD,
-        reasons=reasons,
+    """Persist a repeated unchanged Stop blocker as a failed terminal result."""
+
+    return store_terminal_withheld(
+        repository,
+        session_id=task.session_id,
+        blocker=blocker,
         recorded_at=_now(),
         source=source,
-    )
-    return store_admission(
-        repository, session_id=task.session_id, admission=admission
     )
 
 

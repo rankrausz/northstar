@@ -241,6 +241,17 @@ def _render_status(repository: Repository, config: Config) -> int:
             )
         else:
             print("Admission: not recorded")
+        if task.stop_blocker is not None and not admission_current:
+            blocker_state = (
+                "current"
+                if task.stop_blocker.fingerprint == current.fingerprint
+                else "stale"
+            )
+            print(
+                f"Stop blocker: {task.stop_blocker.kind} ({blocker_state})"
+            )
+            for reason in task.stop_blocker.reasons:
+                print(f"  {reason}")
         if task.pending_decision is not None:
             print("Pending Decision Packet:")
             for line in render_decision_packet(task.pending_decision.packet).splitlines():
