@@ -447,7 +447,7 @@ Better:
 
 > Should an organization continue having one billing administrator, or should this feature introduce multiple billing administrators?
 
-A Decision Packet should normally contain:
+A Decision Packet should normally retain this structure internally:
 
 ```text
 Decision
@@ -461,7 +461,12 @@ Recommendation
 Why this belongs to the human
 ```
 
-Example:
+The structure is for reliable state and review, not a user-facing form. The
+agent should ask naturally, compress implementation detail into the product
+choice the human actually owns, and include only the important content in plain
+language. The user should not have to parse Northstar's protocol to decide.
+
+Example of the underlying content:
 
 ```text
 Decision:
@@ -486,6 +491,11 @@ A
 ```
 
 and return immediately to whatever they were doing.
+
+The same distinction applies at completion: Northstar may use structured
+evidence internally, but the handoff should sound like a concise human
+collaborator. It should lead with the outcome, simplify the relevant details,
+and make the next step clear without imposing a fixed response template.
 
 ---
 
@@ -850,6 +860,12 @@ Potential examples:
 * architectural decisions;
 * delegation preferences;
 * generalized lessons from repeated corrections.
+
+When a user explicitly says how they want the agent to act or communicate from
+now on, Northstar should be able to register that as an inspectable delegation
+preference and apply it immediately to later work. It should not silently turn a
+task-specific comment into a durable rule; the scope and stored wording must
+remain clear to the user.
 
 Do not persist as durable truth:
 
@@ -1317,4 +1333,3 @@ less control or a worse codebase.
 ```
 
 That is Northstar.
-

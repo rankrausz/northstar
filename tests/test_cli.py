@@ -364,7 +364,9 @@ class CliTests(unittest.TestCase):
             )
 
         self.assertIn("Registered Northstar task session-1", output.getvalue())
-        self.assertIn("Why this belongs to the human", output.getvalue())
+        self.assertIn("I need your call on one thing", output.getvalue())
+        self.assertIn("A short reply is enough", output.getvalue())
+        self.assertNotIn("Why this belongs to the human", output.getvalue())
         start_or_update_task(
             repository,
             session_id="session-1",

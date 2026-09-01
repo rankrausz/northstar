@@ -69,6 +69,18 @@ class InitializationTests(RepositoryTestCase):
         hooks = json.loads((root / HOOKS_RELATIVE_PATH).read_text(encoding="utf-8"))
         for event, group in NORTHSTAR_HOOK_GROUPS.items():
             self.assertIn(group, hooks["hooks"][event])
+        self.assertEqual(
+            hooks["hooks"]["UserPromptSubmit"][0]["hooks"][0]["statusMessage"],
+            "Preserving task intent",
+        )
+        self.assertEqual(
+            hooks["hooks"]["PreToolUse"][0]["hooks"][0]["statusMessage"],
+            "Checking task grounding",
+        )
+        self.assertEqual(
+            hooks["hooks"]["Stop"][0]["hooks"][0]["statusMessage"],
+            "Reviewing completion",
+        )
 
         self.assertTrue((root / TASKS_RELATIVE_PATH).is_dir())
         ignored = subprocess.run(
@@ -119,22 +131,23 @@ class InitializationTests(RepositoryTestCase):
                 snapshot,
             )
 
-    def test_initialization_upgrades_the_exact_slice_2_stop_hook(self) -> None:
+    def test_initialization_upgrades_exact_prior_northstar_hooks(self) -> None:
         root = self.make_repository()
         self.initialize(root)
         hooks_path = root / HOOKS_RELATIVE_PATH
         hooks = json.loads(hooks_path.read_text(encoding="utf-8"))
-        stop_handler = hooks["hooks"]["Stop"][0]["hooks"][0]
-        stop_handler["timeout"] = 30
+        for groups in hooks["hooks"].values():
+            for group in groups:
+                for handler in group["hooks"]:
+                    handler.pop("statusMessage", None)
         hooks_path.write_text(json.dumps(hooks), encoding="utf-8")
 
         result = self.initialize(root)
 
         self.assertIn(HOOKS_RELATIVE_PATH, result.changed_paths)
         upgraded = json.loads(hooks_path.read_text(encoding="utf-8"))
-        stop_groups = upgraded["hooks"]["Stop"]
-        self.assertEqual(len(stop_groups), 1)
-        self.assertEqual(stop_groups[0]["hooks"][0]["timeout"], 600)
+        for event, group in NORTHSTAR_HOOK_GROUPS.items():
+            self.assertEqual(upgraded["hooks"][event], [group])
 
     def test_merges_existing_json_hooks_and_preserves_codex_config(self) -> None:
         root = self.make_repository()

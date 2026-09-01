@@ -35,7 +35,7 @@ from northstar.tasks import (
 )
 
 
-COMPLETION_HANDOFF_FIELDS = ("Outcome", "Summary", "Next step")
+COMPLETION_HANDOFF_MAX_CHARS = 1200
 
 
 def parse_hook_input(raw_input: bytes, expected_event: str) -> dict[str, Any]:
@@ -129,14 +129,18 @@ def _handle_prompt(
             "evidence and ordinary judgment are exhausted: user-visible behavior, "
             "security or privacy, durable data semantics, a public interface, meaningful "
             "cost or scope, difficult-to-reverse architecture, or an explicit product "
-            "principle. Before asking, send one complete JSON Decision Packet to "
+            "principle. Before asking, send one complete internal JSON Decision Packet to "
             f"`{decision_command}` with exactly "
             "`decision`, `why_it_matters`, `options`, `recommendation`, and "
-            "`why_this_belongs_to_human`, then present the rendered packet to the user. "
-            "On completion, keep the final response simple and concise with exactly "
-            "three labeled lines: `Outcome: ...`, `Summary: ...`, and "
-            "`Next step: ...`. State the result plainly, briefly summarize the work "
-            "done, and recommend one concrete next step. Before that handoff, perform "
+            "`why_this_belongs_to_human`. Keep every field concise and in plain language, "
+            "then present the rendered message naturally: ask for the decision, explain "
+            "only why it matters, give the meaningful options and recommendation, and say "
+            "why the user's judgment is needed. Do not expose the packet structure or "
+            "implementation detail the user does not need. Make a short reply sufficient. "
+            "On completion, write a brief, natural handoff. Lead with a plain completion "
+            "signal or outcome, give only the simplified details the user needs, and say "
+            "what should happen next. Do not force labeled sections or expose Northstar's "
+            "internal protocol. Before that handoff, perform "
             "all available checks and reviews, commit the task changes, and leave the "
             "working tree clean. Do not delegate checking, reviewing, or committing "
             "back to the user; the recommended next step must come after the current "
@@ -250,8 +254,8 @@ def _handle_stop(
             "decision": "block",
             "reason": (
                 "Northstar recognizes this as a decision pause, but the proposed response "
-                "does not contain the complete registered Decision Packet. Present this "
-                "packet to the user without attempting completion:\n\n"
+                "does not communicate all of the registered decision's important content. "
+                "Present this concise version naturally without attempting completion:\n\n"
                 + render_decision_packet(pending_decision.packet)
             ),
         }
@@ -293,10 +297,8 @@ def _handle_stop(
             "reason": (
                 "Northstar withheld completion because the proposed final response "
                 f"does not satisfy the completion handoff contract: {handoff_problem}. "
-                "Respond simply and concisely with exactly three labeled lines: "
-                "`Outcome: ...`, `Summary: ...`, and `Next step: ...`. State the "
-                "result plainly, briefly summarize the work done, and recommend one "
-                "concrete next step."
+                "Respond briefly and naturally: lead with the outcome, include only the "
+                "simplified details the user needs, and say what should happen next."
             ),
         }
 
@@ -352,13 +354,6 @@ def _handle_stop(
 def _completion_handoff_problem(message: str | None) -> str | None:
     if message is None or not message.strip():
         return "the response is empty"
-
-    lines = [line.strip() for line in message.splitlines() if line.strip()]
-    if len(lines) != len(COMPLETION_HANDOFF_FIELDS):
-        return "it must contain only the three required labeled lines"
-
-    for line, field in zip(lines, COMPLETION_HANDOFF_FIELDS, strict=True):
-        prefix = f"{field}:"
-        if not line.startswith(prefix) or not line[len(prefix) :].strip():
-            return f"it needs a non-empty `{prefix} ...` line in the required order"
+    if len(message.strip()) > COMPLETION_HANDOFF_MAX_CHARS:
+        return f"the response exceeds {COMPLETION_HANDOFF_MAX_CHARS} characters"
     return None

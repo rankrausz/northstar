@@ -371,8 +371,8 @@ def render_admission_request(task: Task) -> str:
         "non-goals or unexpected scope; consistency with every resolved task-local "
         "decision and no unapproved human-owned decisions; sufficiency and success of "
         "configured checks; obvious local quality regressions; and whether the proposed "
-        "three-line completion handoff states the outcome plainly, summarizes the work "
-        "briefly, and recommends one concrete next step after the current task without "
+        "brief natural completion handoff leads with the outcome, gives only the "
+        "simplified details the user needs, and says what should happen next without "
         "delegating checks, review, or committing back to the user.\n\n"
         "<northstar_admission_packet>\n"
         + json.dumps(packet, indent=2, ensure_ascii=False)

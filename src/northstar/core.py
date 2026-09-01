@@ -34,6 +34,7 @@ NORTHSTAR_HOOK_GROUPS: dict[str, dict[str, Any]] = {
                 "type": "command",
                 "command": "northstar hook UserPromptSubmit",
                 "timeout": 10,
+                "statusMessage": "Preserving task intent",
             }
         ]
     },
@@ -44,6 +45,7 @@ NORTHSTAR_HOOK_GROUPS: dict[str, dict[str, Any]] = {
                 "type": "command",
                 "command": "northstar hook PreToolUse",
                 "timeout": 10,
+                "statusMessage": "Checking task grounding",
             }
         ],
     },
@@ -53,13 +55,46 @@ NORTHSTAR_HOOK_GROUPS: dict[str, dict[str, Any]] = {
                 "type": "command",
                 "command": "northstar hook Stop",
                 "timeout": 600,
+                "statusMessage": "Reviewing completion",
             }
         ]
     },
 }
 
 LEGACY_NORTHSTAR_HOOK_GROUPS: dict[str, tuple[dict[str, Any], ...]] = {
+    "UserPromptSubmit": (
+        {
+            "hooks": [
+                {
+                    "type": "command",
+                    "command": "northstar hook UserPromptSubmit",
+                    "timeout": 10,
+                }
+            ]
+        },
+    ),
+    "PreToolUse": (
+        {
+            "matcher": "Edit|Write",
+            "hooks": [
+                {
+                    "type": "command",
+                    "command": "northstar hook PreToolUse",
+                    "timeout": 10,
+                }
+            ],
+        },
+    ),
     "Stop": (
+        {
+            "hooks": [
+                {
+                    "type": "command",
+                    "command": "northstar hook Stop",
+                    "timeout": 600,
+                }
+            ]
+        },
         {
             "hooks": [
                 {

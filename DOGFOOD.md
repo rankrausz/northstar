@@ -22,6 +22,25 @@ Do not record hypothetical problems.
 **Northstar implication:** What capability or rule might address this, if any.
 -->
 
+### 2026-09-01 — Internal protocol leaked into the conversation
+
+**Task:** Use Northstar while building Northstar through the Codex desktop app.
+
+**Observed behavior:** Codex activity exposed raw hook command and environment
+details, decision pauses read like rigid forms, and completion messages were
+forced into three labeled lines. The user wanted the same important content in
+shorter, simpler, natural language and wanted future communication preferences
+to carry forward.
+
+**Why it matters:** Northstar's assurance machinery added visual clutter and
+made the agent feel more procedural, increasing the attention needed to follow
+work that was supposed to feel easier to delegate.
+
+**Northstar implication:** Keep machine structure internal. Give hook activity
+human-readable labels, present decisions and completion handoffs naturally, and
+treat durable delegation and communication preferences as a concrete future
+learning requirement rather than inferring or implementing them ad hoc in V0.
+
 ### 2026-08-31 — Initialization leaked a filesystem failure
 
 **Task:** Implement and exercise the first V0 installation slice in the Northstar repository.

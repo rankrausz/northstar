@@ -88,9 +88,9 @@ class HookTests(unittest.TestCase):
     @staticmethod
     def completion_handoff() -> str:
         return (
-            "Outcome: Implemented the requested feature.\n"
-            "Summary: Added the focused behavior and verified it.\n"
-            "Next step: Start the next planned task."
+            "Done — the requested feature is implemented and verified.\n\n"
+            "The focused behavior is in place. The next useful step is to start "
+            "the next planned task."
         )
 
     def admit_clean_task(self) -> None:
@@ -151,9 +151,9 @@ class HookTests(unittest.TestCase):
             self.assertIn(field, context)
         self.assertIn("northstar decision open --session-id session-1", context)
         self.assertIn("why_this_belongs_to_human", context)
-        self.assertIn("Outcome: ...", context)
-        self.assertIn("Summary: ...", context)
-        self.assertIn("Next step: ...", context)
+        self.assertIn("brief, natural handoff", context)
+        self.assertIn("simplified details", context)
+        self.assertIn("Do not force labeled sections", context)
         self.assertIn("commit the task changes", context)
         self.assertIn("Do not delegate checking, reviewing, or committing", context)
 
@@ -181,7 +181,7 @@ class HookTests(unittest.TestCase):
         self.assertIsNone(load_active_task(repository))
         self.assertEqual(load_lightweight_tasks(repository), ())
 
-    def test_completion_handoff_is_required_before_admission(self) -> None:
+    def test_empty_completion_handoff_is_rejected_before_admission(self) -> None:
         handle_hook(
             "UserPromptSubmit",
             self.payload(
@@ -198,16 +198,40 @@ class HookTests(unittest.TestCase):
                 "Stop",
                 turn_id="turn-1",
                 stop_hook_active=False,
-                last_assistant_message="Done",
+                last_assistant_message="",
             ),
         )
 
         self.assertEqual(response["decision"], "block")
         self.assertIn("completion handoff contract", response["reason"])
-        self.assertIn("Outcome: ...", response["reason"])
+        self.assertIn("response is empty", response["reason"])
         task = load_task(repository, "session-1")
         self.assertIsNone(task.evidence)
         self.assertIsNone(task.admission)
+
+    def test_excessively_long_completion_handoff_is_rejected(self) -> None:
+        handle_hook(
+            "UserPromptSubmit",
+            self.payload(
+                "UserPromptSubmit", turn_id="turn-1", prompt="Implement feature"
+            ),
+        )
+        repository = initialize_repository(self.root)
+        record_intent(repository, session_id="session-1", data=self.intent())
+
+        response = handle_hook(
+            "Stop",
+            self.payload(
+                "Stop",
+                turn_id="turn-1",
+                stop_hook_active=False,
+                last_assistant_message="x" * 1201,
+            ),
+        )
+
+        self.assertEqual(response["decision"], "block")
+        self.assertIn("exceeds 1200 characters", response["reason"])
+        self.assertIsNone(load_task(repository, "session-1").evidence)
 
     def test_completion_is_blocked_until_agent_commits_task_changes(self) -> None:
         handle_hook(
@@ -401,7 +425,11 @@ class HookTests(unittest.TestCase):
         )
 
         self.assertEqual(response["decision"], "block")
-        self.assertIn("Why this belongs to the human", response["reason"])
+        self.assertIn("I need your call on one thing", response["reason"])
+        self.assertIn(
+            "Existing behavior does not establish the new series semantics.",
+            response["reason"],
+        )
         self.assertIn("Cancel one occurrence", response["reason"])
         self.assertIsNone(load_task(repository, "session-1").evidence)
 

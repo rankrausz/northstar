@@ -550,26 +550,17 @@ def resolve_decision(
 def render_decision_packet(packet: DecisionPacket) -> str:
     options = "\n".join(f"- {option}" for option in packet.options)
     return (
-        "Decision\n\n"
-        f"{packet.decision}\n\n"
-        "Why it matters\n\n"
-        f"{packet.why_it_matters}\n\n"
-        "Options\n\n"
+        f"I need your call on one thing: {packet.decision}\n\n"
+        f"{packet.why_it_matters} {packet.why_this_belongs_to_human}\n\n"
+        "The meaningful options are:\n"
         f"{options}\n\n"
-        "Recommendation\n\n"
-        f"{packet.recommendation}\n\n"
-        "Why this belongs to the human\n\n"
-        f"{packet.why_this_belongs_to_human}"
+        f"I recommend {packet.recommendation}\n\n"
+        "A short reply is enough."
     )
 
 
 def decision_packet_is_visible(packet: DecisionPacket, message: str) -> bool:
     required = (
-        "Decision",
-        "Why it matters",
-        "Options",
-        "Recommendation",
-        "Why this belongs to the human",
         packet.decision,
         packet.why_it_matters,
         *packet.options,
