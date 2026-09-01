@@ -5,11 +5,27 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "northstar"
 version = "0.1.0"
-description = "Repository-native delegation and assurance for coding agents"
+description = "Repository-native delegation and assurance for Codex"
+readme = "README.md"
 requires-python = ">=3.11"
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Environment :: Console",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+]
 
 [project.scripts]
 northstar = "northstar.cli:main"
+
+[project.urls]
+Repository = "https://github.com/rankrausz/northstar"
+Issues = "https://github.com/rankrausz/northstar/issues"
 
 [tool.setuptools]
 package-dir = {"" = "src"}

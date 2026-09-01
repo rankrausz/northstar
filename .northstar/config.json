@@ -10,7 +10,8 @@
         "unittest",
         "discover",
         "-s",
-        "tests"
+        "tests",
+        "-v"
       ],
       "timeout_seconds": 120
     }
