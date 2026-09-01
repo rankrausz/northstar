@@ -1,0 +1,356 @@
+"""Task lifecycle transitions for Northstar V0."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+from northstar.core import NorthstarError, Repository, current_commit, working_tree_is_clean
+from northstar.task_codec import parse_decision_packet, parse_intent
+from northstar.task_history import append_event
+from northstar.task_models import (
+    ADMISSION_ADMITTED,
+    ADMISSION_WITHHELD,
+    LIFECYCLE_IMPLEMENTATION,
+    LIFECYCLE_LIGHTWEIGHT,
+    PHASE_ADMITTED,
+    PHASE_AWAITING_ADMISSION,
+    PHASE_AWAITING_DECISION,
+    PHASE_AWAITING_INTENT,
+    PHASE_EXECUTING,
+    PHASE_LIGHTWEIGHT,
+    PHASE_RESOLVING_DECISION,
+    PHASE_WITHHELD,
+    TASK_VERSION,
+    Admission,
+    Decision,
+    DecisionPacket,
+    Evidence,
+    Task,
+    UserMessage,
+)
+from northstar.task_store import (
+    archive_completed_task,
+    load_active_task,
+    load_task,
+    load_tasks,
+    restore_archived_task,
+    task_path,
+    write_task,
+)
+
+
+def start_or_update_task(
+    repository: Repository, *, session_id: str, turn_id: str, prompt: str
+) -> tuple[Task, bool]:
+    """Start a session task or append its next user message."""
+
+    _validate_identifier(session_id, "session_id")
+    _validate_identifier(turn_id, "turn_id")
+    if not isinstance(prompt, str):
+        raise NorthstarError("hook field `prompt` must be a string")
+    matching = [task for task in load_tasks(repository) if task.session_id == session_id]
+    if len(matching) > 1:
+        raise NorthstarError(
+            f"multiple Northstar records exist for Codex session {session_id!r}"
+        )
+    if matching:
+        task = load_task(repository, session_id)
+        for message in task.user_messages:
+            if message.turn_id == turn_id:
+                if message.prompt != prompt:
+                    raise NorthstarError(
+                        f"turn {turn_id!r} was already recorded with different text"
+                    )
+                return task, False
+        if task.pending_decision is not None and task.pending_decision.response is not None:
+            raise NorthstarError(
+                "the pending decision already has a user response; record its "
+                "resolution before accepting another message"
+            )
+        message = UserMessage(turn_id=turn_id, prompt=prompt)
+        events = append_event(task.events, "user_message_recorded", turn_id=turn_id)
+        pending = task.pending_decision
+        phase = PHASE_LIGHTWEIGHT if task.lifecycle == LIFECYCLE_LIGHTWEIGHT else PHASE_AWAITING_INTENT
+        if pending is not None:
+            pending = replace(pending, response_turn_id=turn_id, response=prompt)
+            events = append_event(events, "decision_response_recorded", turn_id=turn_id)
+            phase = PHASE_RESOLVING_DECISION
+        updated = replace(
+            task,
+            version=TASK_VERSION,
+            user_messages=task.user_messages + (message,),
+            pending_decision=pending,
+            phase=phase,
+            evidence=None,
+            admission=None,
+            review_requested_fingerprint=None,
+            events=events,
+        )
+        write_task(repository, updated)
+        return updated, False
+
+    message = UserMessage(turn_id=turn_id, prompt=prompt)
+    task = Task(
+        version=TASK_VERSION,
+        session_id=session_id,
+        starting_commit=current_commit(repository),
+        working_tree_clean=working_tree_is_clean(repository),
+        lifecycle=LIFECYCLE_LIGHTWEIGHT,
+        original_prompt=prompt,
+        user_messages=(message,),
+        intent=None,
+        intent_message_count=0,
+        pending_decision=None,
+        resolved_decisions=(),
+        phase=PHASE_LIGHTWEIGHT,
+        evidence=None,
+        admission=None,
+        review_requested_fingerprint=None,
+        events=append_event((), "session_started", turn_id=turn_id),
+    )
+    write_task(repository, task)
+    return task, True
+
+
+def record_intent(
+    repository: Repository, *, session_id: str, data: dict[str, Any]
+) -> tuple[Task, bool]:
+    intent = parse_intent(data, "intent")
+    task = load_task(repository, session_id)
+    if task.pending_decision is not None:
+        raise NorthstarError(
+            "cannot record intent while a Decision Packet is pending; resolve the "
+            "captured user response first"
+        )
+    archived: tuple[Path, Path] | None = None
+    if task.lifecycle == LIFECYCLE_LIGHTWEIGHT:
+        task, archived = _prepare_lightweight_promotion(repository, task)
+    message_count = len(task.user_messages)
+    if task.intent == intent and task.intent_message_count == message_count:
+        return task, False
+    event_type = "intent_recorded" if task.intent is None else "intent_updated"
+    updated = replace(
+        task,
+        version=TASK_VERSION,
+        intent=intent,
+        intent_message_count=message_count,
+        phase=PHASE_EXECUTING,
+        evidence=None,
+        admission=None,
+        review_requested_fingerprint=None,
+        events=append_event(task.events, event_type, message_count=message_count),
+    )
+    try:
+        write_task(repository, updated)
+    except BaseException:
+        if archived is not None:
+            restore_archived_task(*archived)
+        raise
+    return updated, True
+
+
+def open_decision(
+    repository: Repository, *, session_id: str, data: dict[str, Any]
+) -> tuple[Task, bool]:
+    task = load_task(repository, session_id)
+    if not task.intent_is_current:
+        raise NorthstarError("cannot open a decision before the sparse intent is current")
+    packet = parse_decision_packet(data, "Decision Packet")
+    if task.pending_decision is not None:
+        if task.pending_decision.packet == packet and task.pending_decision.response is None:
+            return task, False
+        raise NorthstarError(
+            "a Decision Packet is already pending; V0 supports one active human "
+            "decision at a time"
+        )
+    updated = replace(
+        task,
+        version=TASK_VERSION,
+        pending_decision=Decision(packet, None, None, None),
+        phase=PHASE_AWAITING_DECISION,
+        evidence=None,
+        admission=None,
+        review_requested_fingerprint=None,
+        events=append_event(task.events, "decision_opened"),
+    )
+    write_task(repository, updated)
+    return updated, True
+
+
+def resolve_decision(
+    repository: Repository, *, session_id: str, data: dict[str, Any]
+) -> tuple[Task, bool]:
+    if not isinstance(data, dict) or set(data) != {"resolution"}:
+        raise NorthstarError("decision resolution input must contain exactly `resolution`")
+    resolution = data.get("resolution")
+    if not isinstance(resolution, str) or not resolution.strip():
+        raise NorthstarError("decision resolution must be a non-empty string")
+    task = load_task(repository, session_id)
+    decision = task.pending_decision
+    if decision is None:
+        if (
+            task.resolved_decisions
+            and task.resolved_decisions[-1].resolution == resolution
+            and task.resolved_decisions[-1].response_turn_id == task.user_messages[-1].turn_id
+        ):
+            return task, False
+        raise NorthstarError("no Decision Packet is pending for this task")
+    if decision.response is None or decision.response_turn_id is None:
+        raise NorthstarError(
+            "cannot resolve the Decision Packet before the user's response is captured"
+        )
+    resolved = replace(decision, resolution=resolution)
+    updated = replace(
+        task,
+        version=TASK_VERSION,
+        pending_decision=None,
+        resolved_decisions=task.resolved_decisions + (resolved,),
+        phase=PHASE_AWAITING_INTENT,
+        evidence=None,
+        admission=None,
+        review_requested_fingerprint=None,
+        events=append_event(task.events, "decision_resolved"),
+    )
+    write_task(repository, updated)
+    return updated, True
+
+
+def store_evidence(
+    repository: Repository, *, session_id: str, evidence: Evidence
+) -> Task:
+    task = load_task(repository, session_id)
+    if not task.intent_is_current:
+        raise NorthstarError("cannot collect completion evidence before intent is current")
+    if task.pending_decision is not None:
+        raise NorthstarError(
+            "cannot collect completion evidence while a Decision Packet is pending"
+        )
+    updated = replace(
+        task,
+        version=TASK_VERSION,
+        phase=PHASE_EXECUTING,
+        evidence=evidence,
+        admission=None,
+        review_requested_fingerprint=None,
+        events=append_event(task.events, "evidence_collected", fingerprint=evidence.fingerprint),
+    )
+    write_task(repository, updated)
+    return updated
+
+
+def request_admission_review(
+    repository: Repository, *, session_id: str, fingerprint: str
+) -> Task:
+    task = load_task(repository, session_id)
+    if task.evidence is None or task.evidence.fingerprint != fingerprint:
+        raise NorthstarError("cannot request admission review without matching evidence")
+    if task.review_requested_fingerprint == fingerprint and task.admission is None:
+        return task
+    updated = replace(
+        task,
+        version=TASK_VERSION,
+        phase=PHASE_AWAITING_ADMISSION,
+        admission=None,
+        review_requested_fingerprint=fingerprint,
+        events=append_event(task.events, "admission_review_requested", fingerprint=fingerprint),
+    )
+    write_task(repository, updated)
+    return updated
+
+
+def store_admission(
+    repository: Repository, *, session_id: str, admission: Admission
+) -> Task:
+    task = load_task(repository, session_id)
+    if task.evidence is None or task.evidence.fingerprint != admission.fingerprint:
+        raise NorthstarError("admission fingerprint does not match current evidence")
+    if task.admission == admission:
+        return task
+    updated = replace(
+        task,
+        version=TASK_VERSION,
+        phase=PHASE_ADMITTED if admission.status == ADMISSION_ADMITTED else PHASE_WITHHELD,
+        admission=admission,
+        review_requested_fingerprint=None,
+        events=append_event(
+            task.events,
+            "admission_recorded",
+            fingerprint=admission.fingerprint,
+            status=admission.status,
+        ),
+    )
+    write_task(repository, updated)
+    return updated
+
+
+def render_decision_packet(packet: DecisionPacket) -> str:
+    options = "\n".join(f"- {option}" for option in packet.options)
+    return (
+        f"I need your call on one thing: {packet.decision}\n\n"
+        f"{packet.why_it_matters} {packet.why_this_belongs_to_human}\n\n"
+        "The meaningful options are:\n"
+        f"{options}\n\n"
+        f"I recommend {packet.recommendation}\n\n"
+        "A short reply is enough."
+    )
+
+
+def decision_packet_is_visible(packet: DecisionPacket, message: str) -> bool:
+    required = (
+        packet.decision,
+        packet.why_it_matters,
+        *packet.options,
+        packet.recommendation,
+        packet.why_this_belongs_to_human,
+    )
+    return all(value in message for value in required)
+
+
+def _prepare_lightweight_promotion(
+    repository: Repository, task: Task
+) -> tuple[Task, tuple[Path, Path] | None]:
+    if not working_tree_is_clean(repository):
+        raise NorthstarError(
+            "cannot promote this lightweight session while the working tree is dirty; "
+            "finish the current repository work before starting implementation"
+        )
+    active = load_active_task(repository)
+    archived: tuple[Path, Path] | None = None
+    if active is not None and active.session_id != task.session_id:
+        admission = active.admission
+        if admission is None or admission.status != ADMISSION_ADMITTED:
+            raise NorthstarError(
+                "another implementation task already occupies this working tree; "
+                "finish its admission before promoting this session"
+            )
+        from northstar.admission import snapshot_repository
+
+        current = snapshot_repository(repository, active.starting_commit)
+        if admission.fingerprint != current.fingerprint:
+            raise NorthstarError(
+                "the active implementation task's admission is stale; review it "
+                "again before promoting this session"
+            )
+        source = task_path(repository, active.session_id)
+        destination = archive_completed_task(repository, session_id=active.session_id)
+        archived = (source, destination)
+    starting_commit = current_commit(repository)
+    promoted = replace(
+        task,
+        version=TASK_VERSION,
+        starting_commit=starting_commit,
+        working_tree_clean=True,
+        lifecycle=LIFECYCLE_IMPLEMENTATION,
+        phase=PHASE_AWAITING_INTENT,
+        events=append_event(task.events, "task_promoted", starting_commit=starting_commit),
+    )
+    return promoted, archived
+
+
+def _validate_identifier(value: Any, label: str) -> None:
+    if not isinstance(value, str) or not value or len(value) > 512:
+        raise NorthstarError(
+            f"{label} must be a non-empty string of at most 512 characters"
+        )

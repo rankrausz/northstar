@@ -554,7 +554,7 @@ class HookTests(unittest.TestCase):
 
         with (
             mock.patch(
-                "northstar.tasks.atomic_write",
+                "northstar.task_store.atomic_write",
                 side_effect=OSError("simulated write failure"),
             ),
             self.assertRaisesRegex(NorthstarError, "cannot write"),

@@ -20,6 +20,7 @@ from northstar.tasks import (
     SUPPORTED_TASK_VERSIONS,
     TASK_VERSION,
     NorthstarError,
+    encode_task,
     load_active_task,
     load_lightweight_tasks,
     load_task,
@@ -223,7 +224,7 @@ class TaskStateTests(TaskTestCase):
 
         with (
             mock.patch(
-                "northstar.tasks.atomic_write",
+                "northstar.task_store.atomic_write",
                 side_effect=OSError("simulated write failure"),
             ),
             self.assertRaisesRegex(NorthstarError, "cannot write"),
@@ -300,8 +301,10 @@ class TaskStateTests(TaskTestCase):
             event for event in task.events if event["type"].startswith("intent_")
         ]
         self.assertEqual(len(intent_events), 2)
-        self.assertEqual(intent_events[0]["intent"], first_intent)
-        self.assertEqual(intent_events[1]["intent"], corrected_intent)
+        self.assertEqual(intent_events[0]["message_count"], 1)
+        self.assertEqual(intent_events[1]["message_count"], 2)
+        self.assertNotIn("intent", intent_events[0])
+        self.assertEqual(task.intent, load_task(self.repository, "session-1").intent)
 
     def test_malformed_task_state_is_not_silently_reset(self) -> None:
         start_or_update_task(
@@ -419,7 +422,7 @@ class TaskStateTests(TaskTestCase):
                 self.repository, session_id="session-1", data=different
             )
 
-    def test_every_task_state_version_has_a_frozen_compatible_fixture(self) -> None:
+    def test_frozen_versions_migrate_to_current_semantics(self) -> None:
         fixtures = sorted(self.FIXTURE_DIRECTORY.glob("v*.json"))
         fixture_versions = {
             int(path.stem.removeprefix("v")) for path in fixtures
@@ -441,8 +444,35 @@ class TaskStateTests(TaskTestCase):
                 path.write_bytes(frozen_bytes)
                 try:
                     task = load_task(self.repository, session_id)
-                    self.assertEqual(task.version, frozen_data["version"])
-                    self.assertEqual(task.to_dict(), frozen_data)
+                    self.assertEqual(task.version, TASK_VERSION)
+                    self.assertEqual(task.session_id, session_id)
+                    self.assertEqual(task.original_prompt, frozen_data["original_prompt"])
+                    self.assertEqual(
+                        [message.prompt for message in task.user_messages],
+                        [message["prompt"] for message in frozen_data["user_messages"]],
+                    )
+                    self.assertEqual(path.read_bytes(), frozen_bytes)
+
+                    if frozen_data["version"] < 4:
+                        self.assertEqual(task.lifecycle, LIFECYCLE_IMPLEMENTATION)
+                    if frozen_data["version"] == 1:
+                        self.assertIsNone(task.evidence)
+                        self.assertIsNone(task.admission)
+                        self.assertEqual(task.resolved_decisions, ())
+                    if frozen_data["version"] == 2:
+                        self.assertEqual(
+                            task.admission.fingerprint,
+                            "2" * 64,
+                        )
+                        self.assertEqual(task.resolved_decisions, ())
+                    if frozen_data["version"] == 3:
+                        self.assertEqual(len(task.resolved_decisions), 1)
+                        self.assertEqual(
+                            task.resolved_decisions[0].resolution,
+                            "Cancellation affects only the selected occurrence.",
+                        )
+                    if frozen_data["version"] == 4:
+                        self.assertEqual(task.lifecycle, LIFECYCLE_LIGHTWEIGHT)
 
                     updated, created = start_or_update_task(
                         self.repository,
@@ -453,8 +483,53 @@ class TaskStateTests(TaskTestCase):
                     self.assertFalse(created)
                     self.assertEqual(updated.version, TASK_VERSION)
                     self.assertEqual(load_task(self.repository, session_id), updated)
+                    written = json.loads(path.read_text(encoding="utf-8"))
+                    self.assertEqual(written, encode_task(updated))
+                    self.assertEqual(written["version"], TASK_VERSION)
                 finally:
                     path.unlink(missing_ok=True)
+
+    def test_current_decoder_defaults_additive_fields(self) -> None:
+        data = json.loads((self.FIXTURE_DIRECTORY / "v1.json").read_text())
+        data["version"] = TASK_VERSION
+        path = task_path(self.repository, data["session_id"])
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+        task = load_task(self.repository, data["session_id"])
+
+        self.assertEqual(task.version, TASK_VERSION)
+        self.assertEqual(task.lifecycle, LIFECYCLE_IMPLEMENTATION)
+        self.assertIsNone(task.pending_decision)
+        self.assertEqual(task.resolved_decisions, ())
+        self.assertIsNone(task.evidence)
+        self.assertIsNone(task.admission)
+
+    def test_current_fields_are_authoritative_over_historical_audit_details(self) -> None:
+        data = json.loads((self.FIXTURE_DIRECTORY / "v3.json").read_text())
+        for event in data["events"]:
+            if event["type"] == "intent_updated":
+                event["intent"]["goal"] = "Stale audit-only goal"
+            if event["type"] == "decision_resolved":
+                event["resolution"] = "Stale audit-only resolution"
+            if event["type"] == "admission_recorded":
+                event["reasons"] = ["Stale audit-only reason"]
+        path = task_path(self.repository, data["session_id"])
+        path.write_text(json.dumps(data), encoding="utf-8")
+
+        task = load_task(self.repository, data["session_id"])
+
+        self.assertEqual(task.intent.goal, "Implement recurring bookings")
+        self.assertEqual(
+            task.resolved_decisions[0].resolution,
+            "Cancellation affects only the selected occurrence.",
+        )
+        self.assertEqual(
+            task.admission.reasons,
+            ("The resolved cancellation semantics are reflected in the implementation.",),
+        )
+        self.assertNotIn("intent", next(
+            event for event in task.events if event["type"] == "intent_updated"
+        ))
 
 
 if __name__ == "__main__":
