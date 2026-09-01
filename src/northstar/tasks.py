@@ -23,6 +23,7 @@ from northstar.core import (
 TASK_VERSION = 4
 SUPPORTED_TASK_VERSIONS = frozenset({1, 2, 3, 4})
 COMPLETED_TASKS_RELATIVE_PATH = TASKS_RELATIVE_PATH / "completed"
+BYPASSED_TASKS_RELATIVE_PATH = TASKS_RELATIVE_PATH / "bypassed"
 INTENT_FIELDS = (
     "goal",
     "explicit_constraints",
@@ -840,6 +841,45 @@ def archive_completed_task(repository: Repository, *, session_id: str) -> Path:
     except OSError as error:
         raise NorthstarError(
             f"cannot archive completed task state {source}: {error}"
+        ) from error
+    return destination
+
+
+def archive_bypassed_task(repository: Repository, *, session_id: str) -> Path:
+    """Retire session state that crossed a disabled Northstar interval."""
+
+    load_task(repository, session_id)
+
+    source = task_path(repository, session_id)
+    directory = repository.root / BYPASSED_TASKS_RELATIVE_PATH
+    if directory.is_symlink():
+        raise NorthstarError(f"refusing to manage symlinked path {directory}")
+    if directory.exists() and not directory.is_dir():
+        raise NorthstarError(f"expected a directory at {directory}")
+    try:
+        directory.mkdir(mode=0o700, exist_ok=True)
+    except OSError as error:
+        raise NorthstarError(
+            f"cannot create bypassed task storage {directory}: {error}"
+        ) from error
+
+    destination = directory / source.name
+    suffix = 1
+    while destination.exists():
+        destination = directory / f"{source.stem}.{suffix}{source.suffix}"
+        suffix += 1
+    _validate_task_file(destination)
+    try:
+        os.replace(source, destination)
+        for changed_directory in (source.parent, destination.parent):
+            descriptor = os.open(changed_directory, os.O_RDONLY)
+            try:
+                os.fsync(descriptor)
+            finally:
+                os.close(descriptor)
+    except OSError as error:
+        raise NorthstarError(
+            f"cannot archive bypassed task state {source}: {error}"
         ) from error
     return destination
 

@@ -15,6 +15,8 @@ from northstar.core import (
     NorthstarError,
     format_checks,
     initialize,
+    northstar_is_enabled,
+    set_northstar_enabled,
     status,
 )
 from northstar.hooks import handle_hook, hook_failure
@@ -28,8 +30,10 @@ from northstar.tasks import (
     PHASE_EXECUTING,
     PHASE_RESOLVING_DECISION,
     PHASE_WITHHELD,
+    archive_bypassed_task,
     load_active_task,
     load_lightweight_tasks,
+    load_tasks,
     open_decision,
     record_intent,
     render_decision_packet,
@@ -43,6 +47,8 @@ def build_parser() -> argparse.ArgumentParser:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     subparsers.add_parser("init", help="initialize Northstar in this repository")
+    subparsers.add_parser("on", help="enable Northstar for this repository")
+    subparsers.add_parser("off", help="disable Northstar for this repository")
     subparsers.add_parser("status", help="show Northstar's repository status")
 
     task_parser = subparsers.add_parser(
@@ -95,6 +101,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         if arguments.command == "init":
             return _init()
+        if arguments.command == "on":
+            return _set_mode(enabled=True)
+        if arguments.command == "off":
+            return _set_mode(enabled=False)
         if arguments.command == "status":
             return _status()
         if arguments.command == "task" and arguments.task_command == "intent":
@@ -146,12 +156,14 @@ def _status() -> int:
     repository, config = status(Path.cwd())
     print(f"Repository: {repository.root}")
     print(f"Configuration: version {config.version}")
+    enabled = northstar_is_enabled(repository)
+    print(f"Mode: {'on' if enabled else 'off'}")
     task = load_active_task(repository)
     lightweight_tasks = load_lightweight_tasks(repository)
     if task is None:
         print("Task: not started")
     else:
-        print("Task: active")
+        print(f"Task: {'active' if enabled else 'suspended (Northstar is off)'}")
         print(f"Session: {task.session_id}")
         current = snapshot_repository(repository, task.starting_commit)
         admission_current = (
@@ -248,6 +260,37 @@ def _status() -> int:
             print(f"  {check}")
     else:
         print("Verification checks: none configured")
+    return 0
+
+
+def _set_mode(*, enabled: bool) -> int:
+    repository, _ = status(Path.cwd())
+    if northstar_is_enabled(repository) == enabled:
+        print(
+            f"Northstar is already {'on' if enabled else 'off'} "
+            f"in {repository.root}."
+        )
+        return 0
+
+    archived_sessions: list[str] = []
+    if enabled:
+        for task in load_tasks(repository):
+            archive_bypassed_task(repository, session_id=task.session_id)
+            archived_sessions.append(task.session_id)
+
+    set_northstar_enabled(repository, enabled=enabled)
+    print(f"Northstar is now {'on' if enabled else 'off'} in {repository.root}.")
+    if enabled:
+        if archived_sessions:
+            print(
+                f"Archived {len(archived_sessions)} bypassed session "
+                f"record{'s' if len(archived_sessions) != 1 else ''}; "
+                "the next Codex prompt starts with fresh assurance."
+            )
+        else:
+            print("New Codex prompts will use Northstar assurance.")
+    else:
+        print("Codex hooks will bypass Northstar until you run `northstar on`.")
     return 0
 
 

@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 from northstar.admission import record_agent_admission
-from northstar.core import NORTHSTAR_HOOK_GROUPS, initialize
+from northstar.core import NORTHSTAR_HOOK_GROUPS, initialize, set_northstar_enabled
 from northstar.hooks import handle_hook, hook_failure
 from northstar.tasks import (
     ADMISSION_ADMITTED,
@@ -156,6 +156,30 @@ class HookTests(unittest.TestCase):
         self.assertIn("Next step: ...", context)
         self.assertIn("commit the task changes", context)
         self.assertIn("Do not delegate checking, reviewing, or committing", context)
+
+    def test_disabled_hooks_are_noops_for_every_event(self) -> None:
+        repository = initialize_repository(self.root)
+        set_northstar_enabled(repository, enabled=False)
+
+        prompt = handle_hook(
+            "UserPromptSubmit",
+            self.payload(
+                "UserPromptSubmit",
+                turn_id="turn-1",
+                prompt="Implement recurring bookings",
+            ),
+        )
+        edit = handle_hook(
+            "PreToolUse",
+            self.payload("PreToolUse", tool_name="Edit"),
+        )
+        stop = handle_hook("Stop", self.payload("Stop"))
+
+        self.assertEqual(prompt, {})
+        self.assertEqual(edit, {})
+        self.assertEqual(stop, {})
+        self.assertIsNone(load_active_task(repository))
+        self.assertEqual(load_lightweight_tasks(repository), ())
 
     def test_completion_handoff_is_required_before_admission(self) -> None:
         handle_hook(

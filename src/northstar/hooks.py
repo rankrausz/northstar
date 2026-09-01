@@ -19,6 +19,8 @@ from northstar.core import (
     Config,
     NorthstarError,
     Repository,
+    discover_repository,
+    northstar_is_enabled,
     status,
     working_tree_is_clean,
 )
@@ -57,6 +59,9 @@ def parse_hook_input(raw_input: bytes, expected_event: str) -> dict[str, Any]:
 
 def handle_hook(event: str, raw_input: bytes) -> dict[str, Any]:
     data = parse_hook_input(raw_input, event)
+    discovered = discover_repository(Path(data["cwd"]))
+    if not northstar_is_enabled(discovered):
+        return {}
     repository, config = status(Path(data["cwd"]))
 
     if event == "UserPromptSubmit":

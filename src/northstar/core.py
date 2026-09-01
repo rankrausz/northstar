@@ -18,6 +18,7 @@ CONFIG_VERSION = 1
 CONFIG_RELATIVE_PATH = Path(".northstar/config.json")
 TASKS_RELATIVE_PATH = Path(".northstar/tasks")
 TASKS_IGNORE_RELATIVE_PATH = TASKS_RELATIVE_PATH / ".gitignore"
+DISABLED_RELATIVE_PATH = TASKS_RELATIVE_PATH / ".disabled"
 HOOKS_RELATIVE_PATH = Path(".codex/hooks.json")
 CODEX_CONFIG_RELATIVE_PATH = Path(".codex/config.toml")
 
@@ -243,6 +244,38 @@ def status(cwd: Path) -> tuple[Repository, Config]:
             f"{TASKS_RELATIVE_PATH} is not ignored by Git; run `northstar init`"
         )
     return repository, config
+
+
+def northstar_is_enabled(repository: Repository) -> bool:
+    """Return whether repository hooks should enforce the Northstar protocol."""
+
+    disabled_path = repository.root / DISABLED_RELATIVE_PATH
+    _validate_file_target(repository.root, disabled_path)
+    return not disabled_path.exists()
+
+
+def set_northstar_enabled(repository: Repository, *, enabled: bool) -> bool:
+    """Persist the repository-local hook mode and return whether it changed."""
+
+    disabled_path = repository.root / DISABLED_RELATIVE_PATH
+    _validate_file_target(repository.root, disabled_path)
+    currently_enabled = not disabled_path.exists()
+    if currently_enabled == enabled:
+        return False
+    if not enabled:
+        atomic_write(disabled_path, b"Northstar hooks disabled locally.\n")
+        return True
+
+    try:
+        disabled_path.unlink()
+        directory_descriptor = os.open(disabled_path.parent, os.O_RDONLY)
+        try:
+            os.fsync(directory_descriptor)
+        finally:
+            os.close(directory_descriptor)
+    except OSError as error:
+        raise NorthstarError(f"cannot enable Northstar: {error}") from error
+    return True
 
 
 def current_commit(repository: Repository) -> str:

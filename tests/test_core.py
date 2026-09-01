@@ -11,6 +11,7 @@ from unittest import mock
 
 from northstar.core import (
     CONFIG_RELATIVE_PATH,
+    DISABLED_RELATIVE_PATH,
     HOOKS_RELATIVE_PATH,
     NORTHSTAR_HOOK_GROUPS,
     TASKS_IGNORE_RELATIVE_PATH,
@@ -18,6 +19,8 @@ from northstar.core import (
     NorthstarError,
     atomic_write,
     initialize,
+    northstar_is_enabled,
+    set_northstar_enabled,
     status,
 )
 
@@ -314,6 +317,28 @@ class StatusTests(RepositoryTestCase):
 
         with self.assertRaisesRegex(NorthstarError, "not initialized"):
             status(root)
+
+    def test_local_mode_is_idempotent_and_ignored_by_git(self) -> None:
+        root = self.make_repository()
+        self.initialize(root)
+        self.git(root, "add", ".codex/hooks.json", ".northstar/config.json")
+        self.git(root, "commit", "--quiet", "-m", "Initialize Northstar")
+        repository, _ = status(root)
+
+        self.assertTrue(northstar_is_enabled(repository))
+        self.assertTrue(set_northstar_enabled(repository, enabled=False))
+        self.assertFalse(northstar_is_enabled(repository))
+        self.assertTrue((root / DISABLED_RELATIVE_PATH).is_file())
+        self.assertFalse(set_northstar_enabled(repository, enabled=False))
+        self.assertEqual(
+            self.git(root, "status", "--short", "--untracked-files=all").stdout,
+            "",
+        )
+
+        self.assertTrue(set_northstar_enabled(repository, enabled=True))
+        self.assertTrue(northstar_is_enabled(repository))
+        self.assertFalse((root / DISABLED_RELATIVE_PATH).exists())
+        self.assertFalse(set_northstar_enabled(repository, enabled=True))
 
 
 class AtomicWriteTests(unittest.TestCase):
