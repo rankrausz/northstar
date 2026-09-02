@@ -165,5 +165,4 @@ failure mode, record it in `DOGFOOD.md`.
 
 ## License
 
-No license has been declared for this project yet, so default copyright applies
-and reuse is not yet granted. A `LICENSE` file will be added.
+MIT — see [LICENSE](LICENSE).

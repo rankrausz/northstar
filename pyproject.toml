@@ -8,6 +8,8 @@ version = "0.1.0"
 description = "Repository-native delegation and assurance for Codex"
 readme = "README.md"
 requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
 classifiers = [
     "Development Status :: 2 - Pre-Alpha",
     "Environment :: Console",
