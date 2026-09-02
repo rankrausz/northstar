@@ -1,0 +1,19 @@
+Baloosh withheld the changed completion message for a proportionate handoff review. The repository fingerprint and previously admitted implementation, intent, decisions, scope, quality, and configured-check evidence are unchanged; do not repeat that review. Review only whether the changed message is brief and natural, leads with the outcome, gives only needed detail, says what happens next, and does not delegate checks, review, or committing to the user.
+
+<baloosh_handoff_packet>
+{
+  "repository_fingerprint": "feedface",
+  "prior_repository_admission": {
+    "fingerprint": "feedface",
+    "status": "admitted",
+    "reasons": [
+      "The implementation satisfies the task"
+    ],
+    "recorded_at": "2026-09-01T00:01:00Z",
+    "source": "agent"
+  },
+  "changed_proposed_final_message": "Done — recurring bookings are ready."
+}
+</baloosh_handoff_packet>
+
+Run `baloosh admission record --session-id session-1 --json '{"fingerprint":"<string>","status":"<admitted|withheld>","reasons":["<string>"]}'` using fingerprint `feedface` and non-empty reasons. Withhold and rewrite only if this changed handoff fails the contract. Any repository edit invalidates the prior admission and requires full review.

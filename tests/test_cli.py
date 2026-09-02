@@ -134,11 +134,17 @@ class CliTests(unittest.TestCase):
         output = io.StringIO()
         with (
             mock.patch("baloosh.cli.Path.cwd", return_value=self.root),
-            mock.patch("baloosh.cli.sys.stdin", io.StringIO(json.dumps(intent))),
             redirect_stdout(output),
         ):
             exit_code = main(
-                ["task", "intent", "--session-id", "session-1"]
+                [
+                    "task",
+                    "intent",
+                    "--session-id",
+                    "session-1",
+                    "--json",
+                    json.dumps(intent),
+                ]
             )
 
         self.assertEqual(exit_code, 0)
@@ -164,6 +170,65 @@ class CliTests(unittest.TestCase):
             'Original prompt: "Implement recurring bookings"', output.getvalue()
         )
         self.assertIn('goal: "Implement recurring bookings"', output.getvalue())
+
+    def test_empty_intent_input_explains_both_working_invocations(self) -> None:
+        errors = io.StringIO()
+        with (
+            mock.patch("baloosh.cli.sys.stdin", io.StringIO("")),
+            redirect_stderr(errors),
+        ):
+            exit_code = main(
+                ["task", "intent", "--session-id", "session-1"]
+            )
+
+        self.assertEqual(exit_code, 1)
+        self.assertIn("intent input is empty", errors.getvalue())
+        self.assertIn("--json '<JSON>'", errors.getvalue())
+        self.assertIn("pipe one JSON object on stdin", errors.getvalue())
+
+    def test_unchanged_intent_confirmation_is_one_argument_free_step(self) -> None:
+        with mock.patch("baloosh.core._verify_codex"):
+            initialize(self.root)
+        self.git("add", ".codex/hooks.json", ".baloosh/config.json")
+        self.git("commit", "--quiet", "-m", "Initialize Baloosh")
+        repository, _ = status(self.root)
+        start_or_update_task(
+            repository,
+            session_id="session-1",
+            turn_id="turn-1",
+            prompt="Implement recurring bookings",
+        )
+        intent = {
+            "goal": "Implement recurring bookings",
+            "explicit_constraints": [],
+            "explicit_non_goals": [],
+            "unresolved_product_uncertainty": [],
+        }
+        record_intent(repository, session_id="session-1", data=intent)
+        start_or_update_task(
+            repository,
+            session_id="session-1",
+            turn_id="turn-2",
+            prompt="Please continue.",
+        )
+        output = io.StringIO()
+        with (
+            mock.patch("baloosh.cli.Path.cwd", return_value=self.root),
+            redirect_stdout(output),
+        ):
+            exit_code = main(
+                [
+                    "task",
+                    "intent",
+                    "--session-id",
+                    "session-1",
+                    "--unchanged",
+                ]
+            )
+
+        self.assertEqual(exit_code, 0)
+        self.assertIn("Confirmed unchanged intent", output.getvalue())
+        self.assertTrue(load_task(repository, "session-1").intent_is_current)
 
     def test_status_lists_lightweight_sessions_separately(self) -> None:
         with mock.patch("baloosh.core._verify_codex"):

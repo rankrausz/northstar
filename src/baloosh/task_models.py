@@ -6,8 +6,8 @@ from dataclasses import dataclass
 from typing import Any
 
 
-TASK_VERSION = 8
-SUPPORTED_TASK_VERSIONS = frozenset({1, 2, 3, 4, 5, 6, 7, 8})
+TASK_VERSION = 9
+SUPPORTED_TASK_VERSIONS = frozenset(range(1, TASK_VERSION + 1))
 
 INTENT_FIELDS = (
     "goal",
@@ -169,6 +169,8 @@ class Evidence:
     collected_at: str
     proposed_final_message: str
     tracked_diff: str
+    tracked_diff_size_bytes: int | None
+    tracked_diff_stat: str
     tracked_diff_truncated: bool
     untracked_files: tuple[UntrackedFileEvidence, ...]
     untracked_file_count: int
@@ -181,6 +183,8 @@ class Evidence:
             "collected_at": self.collected_at,
             "proposed_final_message": self.proposed_final_message,
             "tracked_diff": self.tracked_diff,
+            "tracked_diff_size_bytes": self.tracked_diff_size_bytes,
+            "tracked_diff_stat": self.tracked_diff_stat,
             "tracked_diff_truncated": self.tracked_diff_truncated,
             "untracked_files": [item.to_dict() for item in self.untracked_files],
             "untracked_file_count": self.untracked_file_count,

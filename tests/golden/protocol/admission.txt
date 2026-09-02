@@ -20,8 +20,16 @@ Baloosh withheld completion pending semantic admission. Review the packet only f
   "resolved_decisions": [],
   "starting_commit": "abc123",
   "repository_fingerprint": "feedface",
-  "tracked_diff": "diff --git a/a b/a\n",
-  "tracked_diff_truncated": false,
+  "tracked_diff_summary": {
+    "size_bytes": 19,
+    "size_known": true,
+    "stored_preview_truncated": false,
+    "semantic_excerpt_truncated": false,
+    "semantic_stat_truncated": false
+  },
+  "tracked_diff_stat": " a | 1 +\n 1 file changed, 1 insertion(+)\n",
+  "tracked_diff_excerpt": "diff --git a/a b/a\n",
+  "full_tracked_diff_instruction": "Read any omitted content before deciding if it could affect admission: git diff --binary --no-ext-diff abc123 --. The full repository state remains on disk; retained task evidence keeps its bounded full-diff preview.",
   "untracked_files": [],
   "untracked_file_count": 0,
   "untracked_files_truncated": false,
@@ -33,4 +41,4 @@ Baloosh withheld completion pending semantic admission. Review the packet only f
 }
 </baloosh_admission_packet>
 
-Send `{"fingerprint":"<string>","status":"<admitted|withheld>","reasons":["<string>"]}` to `baloosh admission record --session-id session-1` using fingerprint `feedface` and non-empty reasons. If withheld, repair fixable problems without asking the user and retry. `check_artifacts` lists untracked files the configured checks generated while running; they are attributed to those commands rather than to the change under review, and are already excluded from the fingerprint, so they need no cleanup or ignore rule. Any other repository edit invalidates this review.
+Run `baloosh admission record --session-id session-1 --json '{"fingerprint":"<string>","status":"<admitted|withheld>","reasons":["<string>"]}'` using fingerprint `feedface` and non-empty reasons. If withheld, repair fixable problems without asking the user and retry. `check_artifacts` lists untracked files the configured checks generated while running; they are attributed to those commands rather than to the change under review, and are already excluded from the fingerprint, so they need no cleanup or ignore rule. Any other repository edit invalidates this review.

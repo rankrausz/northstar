@@ -16,6 +16,7 @@ from collections.abc import Iterable
 from baloosh.core import BalooshError
 from baloosh.task_models import (
     ADMISSION_FIELDS,
+    Admission,
     DECISION_PACKET_FIELDS,
     DECISION_RESOLUTION_FIELDS,
     INTENT_FIELDS,
@@ -26,6 +27,8 @@ from baloosh.task_models import (
 
 INITIAL_PROTOCOL_MAX_CHARS = 700
 INITIAL_PROTOCOL_MAX_WORDS = 80
+ADMISSION_DIFF_EXCERPT_MAX_BYTES = 12_000
+ADMISSION_DIFF_STAT_MAX_BYTES = 8_000
 
 _COMMAND_PATHS = {
     "intent": ("task", "intent"),
@@ -77,6 +80,14 @@ def json_shape(fields: tuple[str, ...]) -> str:
     return json.dumps(shape, ensure_ascii=False, separators=(",", ":"))
 
 
+def json_command(name: str, session_id: str, fields: tuple[str, ...]) -> str:
+    """Build an unambiguous argument-form invocation for one JSON command."""
+
+    return shlex.join(
+        (*shlex.split(command(name, session_id)), "--json", json_shape(fields))
+    )
+
+
 def initial_session_protocol(session_id: str) -> str:
     """Instructions for a new lightweight session before any edit."""
 
@@ -84,11 +95,10 @@ def initial_session_protocol(session_id: str) -> str:
         "Baloosh retained the original prompt in a lightweight session. "
         "Investigate freely and treat that prompt as authoritative. A read-only "
         "answer may finish normally. Before the first file edit or implementation "
-        "claim, record sparse intent by sending this JSON to `"
-        + command("intent", session_id)
-        + "`: `"
-        + json_shape(INTENT_FIELDS)
-        + "`. Include only the user's actual goal, explicit constraints and "
+        "claim, record sparse intent by running `"
+        + json_command("intent", session_id, INTENT_FIELDS)
+        + "`, replacing placeholders with actual values. Include only the user's "
+        "actual goal, explicit constraints and "
         "non-goals, and unresolved product uncertainty; do not turn inferred "
         "preferences or implementation choices into requirements."
     )
@@ -105,11 +115,9 @@ def promotion_protocol(session_id: str) -> str:
         "about user-visible behavior, security or privacy, durable data semantics, a "
         "public interface, meaningful cost or scope, difficult-to-reverse architecture, "
         "or an explicit product principle. Before asking, register one internal "
-        "decision with `"
-        + command("decision_open", session_id)
-        + "` using `"
-        + json_shape(DECISION_PACKET_FIELDS)
-        + "`. Keep it concise. Ask the user naturally, preserving the decision, why "
+        "decision by running `"
+        + json_command("decision_open", session_id, DECISION_PACKET_FIELDS)
+        + "`, replacing placeholders with concise values. Ask the user naturally, preserving the decision, why "
         "it matters, meaningful options, your recommendation, and why human judgment "
         "is needed. Do not expose the JSON shape or unnecessary implementation detail; "
         "make a short reply sufficient."
@@ -120,13 +128,14 @@ def intent_refresh_protocol(session_id: str) -> str:
     """Guidance after an ordinary later user message."""
 
     return (
-        "Baloosh retained this message verbatim. Before the next file edit, send "
-        "the current sparse intent to `"
+        "Baloosh retained this message verbatim. If it plausibly changes the goal, "
+        "explicit constraints, non-goals, or product uncertainty, update intent by "
+        "running `"
+        + json_command("intent", session_id, INTENT_FIELDS)
+        + "`, replacing placeholders with current values without rewriting history. "
+        "Otherwise confirm it in one step with `"
         + command("intent", session_id)
-        + "` using `"
-        + json_shape(INTENT_FIELDS)
-        + "`. Apply explicit scope or constraint changes without rewriting prior "
-        "history; otherwise re-record the unchanged intent."
+        + " --unchanged`. One of these is required before the next file edit."
     )
 
 
@@ -135,24 +144,23 @@ def decision_resolution_protocol(session_id: str) -> str:
 
     return (
         "Baloosh retained this message as the pending decision response. Interpret "
-        "it and send `"
-        + json_shape(DECISION_RESOLUTION_FIELDS)
-        + "` to `"
-        + command("decision_resolve", session_id)
-        + "`. Then re-record the current sparse intent with `"
+        "it and run `"
+        + json_command("decision_resolve", session_id, DECISION_RESOLUTION_FIELDS)
+        + "`, replacing the placeholder. Then update sparse intent with the full "
+        "JSON command if the decision changed it, or run `"
         + command("intent", session_id)
-        + "`, updating it only if the user's decision changed it. Both records are "
-        "required before editing."
+        + " --unchanged`. Both records are required before editing."
     )
 
 
 def edit_requires_intent_protocol(session_id: str) -> str:
     return (
-        "Baloosh blocked this edit because sparse intent is missing or stale. Send `"
-        + json_shape(INTENT_FIELDS)
-        + "` to `"
+        "Baloosh blocked this edit because sparse intent is missing or stale. If the "
+        "retained message changed intent, run `"
+        + json_command("intent", session_id, INTENT_FIELDS)
+        + "` with current values. Otherwise run `"
         + command("intent", session_id)
-        + "`, then retry."
+        + " --unchanged`, then retry."
     )
 
 
@@ -192,11 +200,11 @@ def completion_protocol(problem: str) -> str:
 def missing_intent_at_stop_protocol(session_id: str) -> str:
     return (
         "Baloosh withheld completion because sparse intent is missing or stale. "
-        "Record the current intent with `"
+        "If a retained message changed intent, run `"
+        + json_command("intent", session_id, INTENT_FIELDS)
+        + "` with current values; otherwise run `"
         + command("intent", session_id)
-        + "` using `"
-        + json_shape(INTENT_FIELDS)
-        + "`, then continue the task. Completion requirements will be supplied at the "
+        + " --unchanged`. Then continue the task. Completion requirements will be supplied at the "
         "next Stop attempt."
     )
 
@@ -216,11 +224,9 @@ def lightweight_change_withheld_protocol() -> str:
 def missing_admission_record_protocol(session_id: str) -> str:
     return (
         "Baloosh withheld completion because the requested admission review was not "
-        "recorded. Send `"
-        + json_shape(ADMISSION_FIELDS)
-        + "` to `"
-        + command("admission_record", session_id)
-        + "` for the current packet, then attempt completion again."
+        "recorded. Run `"
+        + json_command("admission_record", session_id, ADMISSION_FIELDS)
+        + "` with the current packet's values, then attempt completion again."
     )
 
 
@@ -239,6 +245,12 @@ def admission_protocol(task: Task) -> str:
     if task.evidence is None or task.intent is None:
         raise BalooshError("cannot render admission request without intent and evidence")
     evidence = task.evidence
+    diff_excerpt, excerpt_truncated = _bounded_json_excerpt(
+        evidence.tracked_diff, ADMISSION_DIFF_EXCERPT_MAX_BYTES
+    )
+    diff_stat, stat_truncated = _bounded_json_excerpt(
+        evidence.tracked_diff_stat, ADMISSION_DIFF_STAT_MAX_BYTES
+    )
     packet = {
         "original_prompt": task.original_prompt,
         "user_messages": [message.to_dict() for message in task.user_messages],
@@ -248,8 +260,32 @@ def admission_protocol(task: Task) -> str:
         ],
         "starting_commit": task.starting_commit,
         "repository_fingerprint": evidence.fingerprint,
-        "tracked_diff": evidence.tracked_diff,
-        "tracked_diff_truncated": evidence.tracked_diff_truncated,
+        "tracked_diff_summary": {
+            "size_bytes": evidence.tracked_diff_size_bytes,
+            "size_known": evidence.tracked_diff_size_bytes is not None,
+            "stored_preview_truncated": evidence.tracked_diff_truncated,
+            "semantic_excerpt_truncated": (
+                excerpt_truncated or evidence.tracked_diff_truncated
+            ),
+            "semantic_stat_truncated": stat_truncated,
+        },
+        "tracked_diff_stat": diff_stat,
+        "tracked_diff_excerpt": diff_excerpt,
+        "full_tracked_diff_instruction": (
+            "Read any omitted content before deciding if it could affect admission: "
+            + shlex.join(
+                (
+                    "git",
+                    "diff",
+                    "--binary",
+                    "--no-ext-diff",
+                    task.starting_commit,
+                    "--",
+                )
+            )
+            + ". The full repository state remains on disk; retained task evidence "
+            "keeps its bounded full-diff preview."
+        ),
         "untracked_files": [item.to_dict() for item in evidence.untracked_files],
         "untracked_file_count": evidence.untracked_file_count,
         "untracked_files_truncated": evidence.untracked_files_truncated,
@@ -269,10 +305,8 @@ def admission_protocol(task: Task) -> str:
         "<baloosh_admission_packet>\n"
         + json.dumps(packet, indent=2, ensure_ascii=False)
         + "\n</baloosh_admission_packet>\n\n"
-        "Send `"
-        + json_shape(ADMISSION_FIELDS)
-        + "` to `"
-        + command("admission_record", task.session_id)
+        "Run `"
+        + json_command("admission_record", task.session_id, ADMISSION_FIELDS)
         + f"` using fingerprint `{evidence.fingerprint}` and non-empty reasons. If "
         "withheld, repair fixable problems without asking the user and retry. "
         "`check_artifacts` lists untracked files the configured checks generated "
@@ -281,6 +315,61 @@ def admission_protocol(task: Task) -> str:
         "they need no cleanup or ignore rule. Any other repository edit "
         "invalidates this review."
     )
+
+
+def handoff_admission_protocol(task: Task, prior_admission: Admission) -> str:
+    """Review only a changed message when repository admission is still current."""
+
+    if task.evidence is None:
+        raise BalooshError("cannot render handoff review without evidence")
+    packet = {
+        "repository_fingerprint": task.evidence.fingerprint,
+        "prior_repository_admission": prior_admission.to_dict(),
+        "changed_proposed_final_message": task.evidence.proposed_final_message,
+    }
+    return (
+        "Baloosh withheld the changed completion message for a proportionate handoff "
+        "review. The repository fingerprint and previously admitted implementation, "
+        "intent, decisions, scope, quality, and configured-check evidence are unchanged; "
+        "do not repeat that review. Review only whether the changed message is brief and "
+        "natural, leads with the outcome, gives only needed detail, says what happens "
+        "next, and does not delegate checks, review, or committing to the user.\n\n"
+        "<baloosh_handoff_packet>\n"
+        + json.dumps(packet, indent=2, ensure_ascii=False)
+        + "\n</baloosh_handoff_packet>\n\n"
+        "Run `"
+        + json_command("admission_record", task.session_id, ADMISSION_FIELDS)
+        + f"` using fingerprint `{task.evidence.fingerprint}` and non-empty reasons. "
+        "Withhold and rewrite only if this changed handoff fails the contract. Any "
+        "repository edit invalidates the prior admission and requires full review."
+    )
+
+
+def _bounded_json_excerpt(value: str, limit: int) -> tuple[str, bool]:
+    def serialized_size(candidate: str) -> int:
+        return len(json.dumps(candidate, ensure_ascii=False).encode("utf-8"))
+
+    if serialized_size(value) <= limit:
+        return value, False
+    marker = "\n... Baloosh semantic diff excerpt truncated; read the full diff ...\n"
+    best = marker
+    low = 0
+    high = len(value)
+    while low <= high:
+        kept = (low + high) // 2
+        head_size = kept // 2
+        tail_size = kept - head_size
+        candidate = (
+            value[:head_size]
+            + marker
+            + (value[-tail_size:] if tail_size else "")
+        )
+        if serialized_size(candidate) <= limit:
+            best = candidate
+            low = kept + 1
+        else:
+            high = kept - 1
+    return best, True
 
 
 def render_decision_message(packet: DecisionPacket) -> str:

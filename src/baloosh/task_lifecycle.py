@@ -164,6 +164,42 @@ def record_intent(
 
 
 @locked_repository_operation
+def confirm_intent(
+    repository: Repository, *, session_id: str
+) -> tuple[Task, bool]:
+    """Confirm that retained later messages do not change sparse intent."""
+
+    task = load_task(repository, session_id)
+    if task.lifecycle != LIFECYCLE_IMPLEMENTATION or task.intent is None:
+        raise BalooshError(
+            "cannot confirm unchanged intent before sparse intent is recorded"
+        )
+    if task.pending_decision is not None:
+        raise BalooshError(
+            "cannot confirm intent while a Decision Packet is pending; resolve the "
+            "captured user response first"
+        )
+    message_count = len(task.user_messages)
+    if task.intent_message_count == message_count:
+        return task, False
+    updated = replace(
+        task,
+        version=TASK_VERSION,
+        intent_message_count=message_count,
+        phase=PHASE_EXECUTING,
+        evidence=None,
+        admission=None,
+        review_requested_fingerprint=None,
+        stop_blocker=None,
+        events=append_event(
+            task.events, "intent_confirmed", message_count=message_count
+        ),
+    )
+    write_task(repository, updated)
+    return updated, True
+
+
+@locked_repository_operation
 def open_decision(
     repository: Repository, *, session_id: str, data: dict[str, Any]
 ) -> tuple[Task, bool]:
@@ -257,6 +293,44 @@ def store_evidence(
         admission=None,
         review_requested_fingerprint=None,
         events=append_event(task.events, "evidence_collected", fingerprint=evidence.fingerprint),
+    )
+    write_task(repository, updated)
+    return updated
+
+
+@locked_repository_operation
+def reuse_evidence_for_handoff(
+    repository: Repository, *, session_id: str, proposed_final_message: str
+) -> Task:
+    """Retain current repository evidence while replacing only the handoff."""
+
+    task = load_task(repository, session_id)
+    if task.evidence is None:
+        raise BalooshError("cannot reuse missing completion evidence")
+    if not task.intent_is_current or task.pending_decision is not None:
+        raise BalooshError("cannot reuse evidence while task intent is unresolved")
+    if (
+        task.admission is None
+        or task.admission.status != ADMISSION_ADMITTED
+        or task.admission.fingerprint != task.evidence.fingerprint
+    ):
+        raise BalooshError("cannot reuse evidence without a matching admission")
+    evidence = replace(
+        task.evidence, proposed_final_message=proposed_final_message
+    )
+    updated = replace(
+        task,
+        version=TASK_VERSION,
+        phase=PHASE_EXECUTING,
+        evidence=evidence,
+        admission=None,
+        review_requested_fingerprint=None,
+        stop_blocker=None,
+        events=append_event(
+            task.events,
+            "handoff_evidence_reused",
+            fingerprint=evidence.fingerprint,
+        ),
     )
     write_task(repository, updated)
     return updated

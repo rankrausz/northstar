@@ -21,6 +21,7 @@ from baloosh.tasks import (
     SUPPORTED_TASK_VERSIONS,
     TASK_VERSION,
     BalooshError,
+    confirm_intent,
     encode_task,
     load_active_task,
     load_lightweight_tasks,
@@ -485,6 +486,35 @@ class TaskStateTests(TaskTestCase):
         self.assertEqual(intent_events[1]["message_count"], 2)
         self.assertNotIn("intent", intent_events[0])
         self.assertEqual(task.intent, load_task(self.repository, "session-1").intent)
+
+    def test_unchanged_intent_confirmation_advances_only_message_coverage(self) -> None:
+        start_or_update_task(
+            self.repository,
+            session_id="session-1",
+            turn_id="turn-1",
+            prompt="Implement recurring bookings",
+        )
+        task, _ = record_intent(
+            self.repository, session_id="session-1", data=self.intent()
+        )
+        original_intent = task.intent
+        start_or_update_task(
+            self.repository,
+            session_id="session-1",
+            turn_id="turn-2",
+            prompt="Please continue.",
+        )
+
+        task, changed = confirm_intent(
+            self.repository, session_id="session-1"
+        )
+
+        self.assertTrue(changed)
+        self.assertTrue(task.intent_is_current)
+        self.assertEqual(task.intent, original_intent)
+        self.assertEqual(task.user_messages[-1].prompt, "Please continue.")
+        self.assertEqual(task.events[-1]["type"], "intent_confirmed")
+        self.assertEqual(task.events[-1]["message_count"], 2)
 
     def test_malformed_task_state_is_not_silently_reset(self) -> None:
         start_or_update_task(

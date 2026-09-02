@@ -476,8 +476,13 @@ def _parse_evidence(data: Any, label: str) -> Evidence:
         "fingerprint", "collected_at", "proposed_final_message", "tracked_diff",
         "tracked_diff_truncated", "untracked_files", "checks",
     }
-    current = historical | {"untracked_file_count", "untracked_files_truncated"}
-    if not isinstance(data, dict) or set(data) not in (historical, current):
+    bounded_files = historical | {"untracked_file_count", "untracked_files_truncated"}
+    current = bounded_files | {"tracked_diff_size_bytes", "tracked_diff_stat"}
+    if not isinstance(data, dict) or set(data) not in (
+        historical,
+        bounded_files,
+        current,
+    ):
         raise BalooshError(f"{label} is malformed")
     for field in ("fingerprint", "collected_at"):
         if not isinstance(data[field], str) or not data[field]:
@@ -487,6 +492,16 @@ def _parse_evidence(data: Any, label: str) -> Evidence:
             raise BalooshError(f"{label}.{field} must be a string")
     if not isinstance(data["tracked_diff_truncated"], bool):
         raise BalooshError(f"{label}.tracked_diff_truncated must be a boolean")
+    tracked_diff_size = data.get("tracked_diff_size_bytes")
+    if tracked_diff_size is not None and (
+        isinstance(tracked_diff_size, bool)
+        or not isinstance(tracked_diff_size, int)
+        or tracked_diff_size < 0
+    ):
+        raise BalooshError(f"{label}.tracked_diff_size_bytes is invalid")
+    tracked_diff_stat = data.get("tracked_diff_stat", "")
+    if not isinstance(tracked_diff_stat, str):
+        raise BalooshError(f"{label}.tracked_diff_stat must be a string")
     if not isinstance(data["untracked_files"], list) or not isinstance(data["checks"], list):
         raise BalooshError(f"{label} file and check collections must be arrays")
     untracked_count = data.get("untracked_file_count", len(data["untracked_files"]))
@@ -503,7 +518,8 @@ def _parse_evidence(data: Any, label: str) -> Evidence:
         raise BalooshError(f"{label}.untracked_files_truncated is invalid")
     return Evidence(
         data["fingerprint"], data["collected_at"], data["proposed_final_message"],
-        data["tracked_diff"], data["tracked_diff_truncated"],
+        data["tracked_diff"], tracked_diff_size, tracked_diff_stat,
+        data["tracked_diff_truncated"],
         tuple(
             _parse_untracked_file(item, f"{label}.untracked_files[{index}]")
             for index, item in enumerate(data["untracked_files"])

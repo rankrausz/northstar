@@ -44,6 +44,17 @@ The bytecode catch was mechanically correct, but it did not improve the requeste
 
 **Follow-up (2026-09-02):** That integration failure is fixed. Baloosh now attributes untracked files a configured check provably created to the command that created them, so the same fixture reaches one stable fingerprint and one semantic admission with no artifact cleanup and no `.gitignore` commit (`V0.md`, "Check artifacts"). The measurements above are unchanged and still describe revision `db02007`; the next comparison should be re-run against the fix rather than compared to these numbers.
 
+**Mechanical-overhead follow-up (2026-09-02):** The five observed costs are now
+addressed in source without changing the admission questions or validity rules:
+recording commands have explicit JSON argument forms and corrective errors;
+semantic admission inlines an exact size, Git stat, and a 12 KB diff excerpt with
+a read-the-rest instruction; terminal deterministic blockers reuse current check
+evidence; unchanged intent has a one-step confirmation; and a message-only change
+after admission receives a handoff-only review. These changes are covered by 108
+passing tests, including updated protocol goldens and explicit diff-budget tests.
+They have not yet been re-measured in the controlled comparison, so the timing and
+token figures above remain the only performance measurements.
+
 One earlier raw-arm pilot also passed and committed cleanly, but its redirected event telemetry was lost at the host approval boundary; it is excluded from all timing and token comparisons.
 
 ## Installed-hook verification

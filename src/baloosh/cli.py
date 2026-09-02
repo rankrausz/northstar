@@ -41,8 +41,10 @@ from baloosh.tasks import (
     inspect_tasks,
     load_task,
     open_decision,
+    confirm_intent,
     record_intent,
     resolve_decision,
+    task_path,
 )
 
 
@@ -63,9 +65,15 @@ def build_parser() -> argparse.ArgumentParser:
         dest="task_command", required=True
     )
     intent_parser = task_subparsers.add_parser(
-        "intent", help="record the task's sparse intent from JSON on stdin"
+        "intent", help="record or confirm the task's sparse intent"
     )
     intent_parser.add_argument("--session-id", required=True)
+    _add_json_arguments(intent_parser)
+    intent_parser.add_argument(
+        "--unchanged",
+        action="store_true",
+        help="confirm retained messages do not change the recorded sparse intent",
+    )
 
     decision_parser = subparsers.add_parser(
         "decision", help="manage a task-local human-owned decision"
@@ -74,13 +82,15 @@ def build_parser() -> argparse.ArgumentParser:
         dest="decision_command", required=True
     )
     open_parser = decision_subparsers.add_parser(
-        "open", help="register a Decision Packet from JSON on stdin"
+        "open", help="register a Decision Packet from JSON"
     )
     open_parser.add_argument("--session-id", required=True)
+    _add_json_arguments(open_parser)
     resolve_parser = decision_subparsers.add_parser(
-        "resolve", help="record the interpreted decision response from JSON on stdin"
+        "resolve", help="record the interpreted decision response from JSON"
     )
     resolve_parser.add_argument("--session-id", required=True)
+    _add_json_arguments(resolve_parser)
 
     admission_parser = subparsers.add_parser(
         "admission", help="record the current completion admission"
@@ -89,9 +99,10 @@ def build_parser() -> argparse.ArgumentParser:
         dest="admission_command", required=True
     )
     record_parser = admission_subparsers.add_parser(
-        "record", help="record an admitted or withheld result from JSON on stdin"
+        "record", help="record an admitted or withheld result from JSON"
     )
     record_parser.add_argument("--session-id", required=True)
+    _add_json_arguments(record_parser)
 
     hook_parser = subparsers.add_parser(
         "hook", help="run an internal Codex lifecycle hook"
@@ -113,17 +124,34 @@ def main(argv: Sequence[str] | None = None) -> int:
         if arguments.command == "status":
             return _status()
         if arguments.command == "task" and arguments.task_command == "intent":
-            return _task_intent(arguments.session_id)
+            return _task_intent(
+                arguments.session_id,
+                json_option=arguments.json_option,
+                json_argument=arguments.json_argument,
+                unchanged=arguments.unchanged,
+            )
         if arguments.command == "decision":
             if arguments.decision_command == "open":
-                return _decision_open(arguments.session_id)
+                return _decision_open(
+                    arguments.session_id,
+                    json_option=arguments.json_option,
+                    json_argument=arguments.json_argument,
+                )
             if arguments.decision_command == "resolve":
-                return _decision_resolve(arguments.session_id)
+                return _decision_resolve(
+                    arguments.session_id,
+                    json_option=arguments.json_option,
+                    json_argument=arguments.json_argument,
+                )
         if (
             arguments.command == "admission"
             and arguments.admission_command == "record"
         ):
-            return _admission_record(arguments.session_id)
+            return _admission_record(
+                arguments.session_id,
+                json_option=arguments.json_option,
+                json_argument=arguments.json_argument,
+            )
         if arguments.command == "hook":
             return _hook(arguments.event)
     except BalooshError as error:
@@ -289,6 +317,28 @@ def _render_status(repository: Repository, config: Config) -> int:
             for check in task.evidence.checks:
                 state = check.state if evidence_current else CHECK_NOT_VERIFIED
                 print(f"  {' '.join(check.command)}: {state}")
+        if task.evidence is not None:
+            diff_size = task.evidence.tracked_diff_size_bytes
+            size_label = (
+                f"{diff_size} bytes"
+                if diff_size is not None
+                else "unknown (legacy evidence)"
+            )
+            print(
+                f"Tracked diff size: {size_label}; bounded evidence at "
+                f"{task_path(repository, task.session_id)}"
+            )
+            print("Tracked diff stat:")
+            stat = task.evidence.tracked_diff_stat.rstrip()
+            if stat:
+                for line in stat.splitlines():
+                    print(f"  {line}")
+            else:
+                print("  (no tracked changes)")
+            print(
+                "Full tracked diff: git diff --binary --no-ext-diff "
+                f"{task.starting_commit} --"
+            )
     print(f"Lightweight sessions: {len(lightweight_tasks)}")
     for lightweight in lightweight_tasks:
         print(
@@ -347,23 +397,45 @@ def _transition_mode(
     return True, archived_sessions
 
 
-def _task_intent(session_id: str) -> int:
-    try:
-        data = json.load(sys.stdin)
-    except (UnicodeError, json.JSONDecodeError) as error:
-        raise BalooshError(f"intent input is not valid JSON: {error}") from error
-    if not isinstance(data, dict):
-        raise BalooshError("intent input must be a JSON object")
+def _task_intent(
+    session_id: str,
+    *,
+    json_option: str | None,
+    json_argument: str | None,
+    unchanged: bool,
+) -> int:
+    if unchanged and (json_option is not None or json_argument is not None):
+        raise BalooshError(
+            "intent accepts either --unchanged or JSON, not both; run "
+            f"`baloosh task intent --session-id {session_id} --unchanged` or pass "
+            "the full intent with `--json '<JSON>'`"
+        )
+    data = None if unchanged else _read_json_input(
+        "intent",
+        json_option=json_option,
+        json_argument=json_argument,
+        command_path="task intent",
+    )
     repository, _ = status(Path.cwd())
     with repository_lock(repository):
         _require_enabled(repository)
         was_lightweight = (
             load_task(repository, session_id).lifecycle == LIFECYCLE_LIGHTWEIGHT
         )
-        task, changed = record_intent(
-            repository, session_id=session_id, data=data
-        )
-    action = "Recorded" if changed else "Intent already current for"
+        if unchanged:
+            task, changed = confirm_intent(repository, session_id=session_id)
+        else:
+            assert data is not None
+            task, changed = record_intent(
+                repository, session_id=session_id, data=data
+            )
+    action = (
+        "Confirmed unchanged intent for"
+        if unchanged and changed
+        else "Recorded"
+        if changed
+        else "Intent already current for"
+    )
     print(f"{action} Baloosh task {task.session_id}.")
     if was_lightweight:
         print()
@@ -371,8 +443,15 @@ def _task_intent(session_id: str) -> int:
     return 0
 
 
-def _decision_open(session_id: str) -> int:
-    data = _read_json_input("Decision Packet")
+def _decision_open(
+    session_id: str, *, json_option: str | None, json_argument: str | None
+) -> int:
+    data = _read_json_input(
+        "Decision Packet",
+        json_option=json_option,
+        json_argument=json_argument,
+        command_path="decision open",
+    )
     repository, _ = status(Path.cwd())
     with repository_lock(repository):
         _require_enabled(repository)
@@ -389,8 +468,15 @@ def _decision_open(session_id: str) -> int:
     return 0
 
 
-def _decision_resolve(session_id: str) -> int:
-    data = _read_json_input("decision resolution")
+def _decision_resolve(
+    session_id: str, *, json_option: str | None, json_argument: str | None
+) -> int:
+    data = _read_json_input(
+        "decision resolution",
+        json_option=json_option,
+        json_argument=json_argument,
+        command_path="decision resolve",
+    )
     repository, _ = status(Path.cwd())
     with repository_lock(repository):
         _require_enabled(repository)
@@ -402,23 +488,71 @@ def _decision_resolve(session_id: str) -> int:
     return 0
 
 
-def _read_json_input(label: str) -> dict[str, object]:
+def _add_json_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "json_argument",
+        nargs="?",
+        metavar="JSON",
+        help="JSON object (also accepted with --json or on stdin)",
+    )
+    parser.add_argument(
+        "--json",
+        dest="json_option",
+        metavar="JSON",
+        help="JSON object; avoids shell-pipe setup",
+    )
+
+
+def _read_json_input(
+    label: str,
+    *,
+    json_option: str | None,
+    json_argument: str | None,
+    command_path: str,
+) -> dict[str, object]:
+    if json_option is not None and json_argument is not None:
+        raise BalooshError(
+            f"{label} JSON was supplied twice; use exactly one of `--json '<JSON>'`, "
+            "a positional JSON argument, or stdin"
+        )
+    raw = json_option if json_option is not None else json_argument
+    if raw is None:
+        try:
+            raw = sys.stdin.read()
+        except UnicodeError as error:
+            raise BalooshError(
+                f"{label} input is not valid text; run `baloosh {command_path} "
+                "--session-id <id> --json '<JSON>'`"
+            ) from error
+    if not raw.strip():
+        raise BalooshError(
+            f"{label} input is empty; run `baloosh {command_path} --session-id <id> "
+            "--json '<JSON>'` or pipe one JSON object on stdin"
+        )
     try:
-        data = json.load(sys.stdin)
+        data = json.loads(raw)
     except (UnicodeError, json.JSONDecodeError) as error:
-        raise BalooshError(f"{label} input is not valid JSON: {error}") from error
+        raise BalooshError(
+            f"{label} input is not valid JSON: {error}; run `baloosh {command_path} "
+            "--session-id <id> --json '<JSON>'` or pipe one JSON object on stdin"
+        ) from error
     if not isinstance(data, dict):
-        raise BalooshError(f"{label} input must be a JSON object")
+        raise BalooshError(
+            f"{label} input must be one JSON object; run `baloosh {command_path} "
+            "--session-id <id> --json '<JSON>'` or pipe one JSON object on stdin"
+        )
     return data
 
 
-def _admission_record(session_id: str) -> int:
-    try:
-        data = json.load(sys.stdin)
-    except (UnicodeError, json.JSONDecodeError) as error:
-        raise BalooshError(f"admission input is not valid JSON: {error}") from error
-    if not isinstance(data, dict):
-        raise BalooshError("admission input must be a JSON object")
+def _admission_record(
+    session_id: str, *, json_option: str | None, json_argument: str | None
+) -> int:
+    data = _read_json_input(
+        "admission",
+        json_option=json_option,
+        json_argument=json_argument,
+        command_path="admission record",
+    )
     repository, _ = status(Path.cwd())
     with repository_lock(repository):
         _require_enabled(repository)

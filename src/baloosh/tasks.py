@@ -19,11 +19,13 @@ from baloosh.task_codec import (
 )
 from baloosh.task_lifecycle import (
     clear_stop_blocker,
+    confirm_intent,
     lightweight_repository_changed,
     open_decision,
     record_stop_blocker,
     record_intent,
     request_admission_review,
+    reuse_evidence_for_handoff,
     resolve_decision,
     start_or_update_task,
     store_admission,

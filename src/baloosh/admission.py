@@ -55,6 +55,8 @@ TRUNCATION_MARKER = b"\n... Baloosh output truncated ...\n"
 class RepositorySnapshot:
     fingerprint: str
     tracked_diff: str
+    tracked_diff_size_bytes: int
+    tracked_diff_stat: str
     tracked_diff_truncated: bool
     untracked_files: tuple[UntrackedFileEvidence, ...]
     untracked_file_count: int
@@ -145,6 +147,14 @@ def snapshot_repository(
         "--",
         sink=diff_preview.feed,
     )
+    diff_stat = _git_bytes(
+        repository,
+        "diff",
+        "--stat",
+        "--no-ext-diff",
+        starting_commit,
+        "--",
+    )
 
     digest = hashlib.sha256()
     _hash_part(digest, b"baloosh-repository-snapshot-v3")
@@ -200,6 +210,14 @@ def snapshot_repository(
         starting_commit,
         "--",
     )
+    diff_stat_after = _git_bytes(
+        repository,
+        "diff",
+        "--stat",
+        "--no-ext-diff",
+        starting_commit,
+        "--",
+    )
     paths_after: list[str] = []
 
     def collect_path(raw_path: bytes) -> None:
@@ -219,6 +237,7 @@ def snapshot_repository(
         head != head_after
         or status_before != status_after
         or diff_result != diff_after
+        or diff_stat != diff_stat_after
         or untracked_paths != paths_after
     ):
         raise BalooshError("repository changed while it was inspected; retry")
@@ -226,6 +245,8 @@ def snapshot_repository(
     return RepositorySnapshot(
         fingerprint=digest.hexdigest(),
         tracked_diff=diff_preview.text(),
+        tracked_diff_size_bytes=diff_result.size,
+        tracked_diff_stat=diff_stat.decode("utf-8", "replace"),
         tracked_diff_truncated=diff_preview.truncated,
         untracked_files=tuple(untracked_files),
         untracked_file_count=len(untracked_paths),
@@ -352,6 +373,8 @@ def collect_evidence(
         collected_at=_now(),
         proposed_final_message=proposed_final_message,
         tracked_diff=after.tracked_diff,
+        tracked_diff_size_bytes=after.tracked_diff_size_bytes,
+        tracked_diff_stat=after.tracked_diff_stat,
         tracked_diff_truncated=after.tracked_diff_truncated,
         untracked_files=after.untracked_files,
         untracked_file_count=after.untracked_file_count,

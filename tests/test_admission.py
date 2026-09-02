@@ -508,6 +508,11 @@ class CheckArtifactStopTests(AdmissionTestCase):
         self.assertEqual(second.evidence.checks[0].state, CHECK_CONFIRMED_SUCCESS)
         self.assertEqual(second.evidence.fingerprint, first.evidence.fingerprint)
         self.assertEqual(second.check_artifacts, first.check_artifacts)
+        self.assertEqual(second.evidence.checks, first.evidence.checks)
+        self.assertIn("baloosh_handoff_packet", second_review["reason"])
+        event_types = [event["type"] for event in second.events]
+        self.assertEqual(event_types.count("evidence_collected"), 1)
+        self.assertEqual(event_types.count("handoff_evidence_reused"), 1)
 
     def test_source_edit_during_the_check_still_invalidates_the_result(self) -> None:
         self.start_task()
@@ -593,7 +598,8 @@ class StopAdmissionTests(AdmissionTestCase):
         response = self.stop(active=True, message=changed_message)
 
         self.assertEqual(response["decision"], "block")
-        self.assertIn("baloosh_admission_packet", response["reason"])
+        self.assertIn("baloosh_handoff_packet", response["reason"])
+        self.assertNotIn("tracked_diff_excerpt", response["reason"])
         refreshed = load_task(self.repository, "session-1")
         assert refreshed.evidence is not None
         self.assertEqual(refreshed.evidence.proposed_final_message, changed_message)
@@ -794,6 +800,16 @@ class StopAdmissionTests(AdmissionTestCase):
         task = load_task(self.repository, "session-1")
         self.assertEqual(task.admission.status, ADMISSION_WITHHELD)
         self.assertEqual(task.admission.source, "deterministic")
+        assert task.evidence is not None
+        terminal_checks = task.evidence.checks
+
+        repeated = self.stop(active=True)
+
+        self.assertNotIn("decision", repeated)
+        self.assertEqual(
+            load_task(self.repository, "session-1").evidence.checks,
+            terminal_checks,
+        )
 
     def test_deterministic_failure_repair_preserves_the_ordinary_review_loop(
         self,

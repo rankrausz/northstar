@@ -1,0 +1,32 @@
+{
+  "admission": null,
+  "check_artifacts": [],
+  "events": [
+    {
+      "sequence": 1,
+      "turn_id": "turn-1",
+      "type": "session_started"
+    }
+  ],
+  "evidence": null,
+  "intent": null,
+  "intent_message_count": 0,
+  "lifecycle": "lightweight",
+  "lightweight_start_fingerprint": "9999999999999999999999999999999999999999999999999999999999999999",
+  "original_prompt": "What should Baloosh implement next?",
+  "pending_decision": null,
+  "phase": "lightweight",
+  "resolved_decisions": [],
+  "review_requested_fingerprint": null,
+  "session_id": "frozen-task-state-v9",
+  "starting_commit": "c897019591e050b19bad10210f2cae991251b4bd",
+  "stop_blocker": null,
+  "user_messages": [
+    {
+      "prompt": "What should Baloosh implement next?",
+      "turn_id": "turn-1"
+    }
+  ],
+  "version": 9,
+  "working_tree_clean": true
+}

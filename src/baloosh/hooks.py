@@ -34,6 +34,7 @@ from baloosh.protocol import (
     decision_resolution_protocol,
     edit_awaits_decision_protocol,
     edit_requires_intent_protocol,
+    handoff_admission_protocol,
     initial_session_protocol,
     intent_refresh_protocol,
     lightweight_change_withheld_protocol,
@@ -51,6 +52,7 @@ from baloosh.tasks import (
     load_task,
     lightweight_repository_changed,
     record_stop_blocker,
+    reuse_evidence_for_handoff,
     start_or_update_task,
 )
 
@@ -415,6 +417,46 @@ def _handle_stop(
             return {}
         if admission.source == "agent":
             return _terminal_warning(admission.reasons)
+
+    if (
+        admission is not None
+        and admission.status == ADMISSION_ADMITTED
+        and admission.fingerprint == current.fingerprint
+        and task.evidence is not None
+    ):
+        prior_admission = admission
+        task = reuse_evidence_for_handoff(
+            repository,
+            session_id=task.session_id,
+            proposed_final_message=proposed_message or "",
+        )
+        task = mark_review_requested(repository, task)
+        record_stop_blocker(
+            repository,
+            session_id=task.session_id,
+            blocker=StopBlocker(
+                fingerprint=current.fingerprint,
+                kind="missing_admission_record",
+                reasons=(
+                    "the admission continuation ended without recording a review result",
+                ),
+            ),
+        )
+        return {
+            "decision": "block",
+            "reason": handoff_admission_protocol(task, prior_admission),
+        }
+
+    if (
+        admission is not None
+        and admission.status == ADMISSION_WITHHELD
+        and admission.source == "deterministic"
+        and admission.fingerprint == current.fingerprint
+        and task.stop_blocker is not None
+        and task.stop_blocker.fingerprint == current.fingerprint
+        and task.stop_blocker.reasons == admission.reasons
+    ):
+        return _terminal_warning(admission.reasons)
 
     if (
         admission is None
