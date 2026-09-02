@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/baloosh-logo.png" alt="Baloosh" width="132" />
+<img src="assets/baloosh-logo.png" alt="Baloosh" width="180" />
 
 # Baloosh
 
