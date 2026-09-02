@@ -1,21 +1,24 @@
 from __future__ import annotations
 
+import io
 import json
 import multiprocessing
 import subprocess
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
 from northstar.admission import record_agent_admission
+from northstar.cli import main
 from northstar.core import (
     NORTHSTAR_HOOK_GROUPS,
     initialize,
     repository_lock,
     set_northstar_enabled,
 )
-from northstar.hooks import handle_hook, hook_failure
+from northstar.hooks import handle_hook
 from northstar.tasks import (
     ADMISSION_ADMITTED,
     COMPLETED_TASKS_RELATIVE_PATH,
@@ -80,6 +83,24 @@ class HookTests(unittest.TestCase):
         }
         data.update(fields)
         return json.dumps(data).encode("utf-8")
+
+    def run_hook_cli(
+        self, event: str, payload: bytes
+    ) -> tuple[int, dict[str, object], str]:
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        stdin = io.TextIOWrapper(io.BytesIO(payload), encoding="utf-8")
+        with (
+            mock.patch("northstar.cli.sys.stdin", stdin),
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
+            exit_code = main(["hook", event])
+        lines = stdout.getvalue().splitlines()
+        self.assertEqual(len(lines), 1, stdout.getvalue())
+        output = json.loads(lines[0])
+        self.assertIsInstance(output, dict)
+        return exit_code, output, stderr.getvalue()
 
     @staticmethod
     def intent() -> dict[str, object]:
@@ -987,19 +1008,91 @@ class HookTests(unittest.TestCase):
             (self.root / COMPLETED_TASKS_RELATIVE_PATH).exists()
         )
 
-    def test_hook_failures_block_prompt_edit_and_completion(
-        self,
-    ) -> None:
-        prompt_failure = hook_failure("UserPromptSubmit", ValueError("broken state"))
-        edit_failure = hook_failure("PreToolUse", ValueError("broken state"))
-        stop_failure = hook_failure("Stop", ValueError("broken state"))
-
-        self.assertEqual(prompt_failure["decision"], "block")
-        self.assertEqual(
-            edit_failure["hookSpecificOutput"]["permissionDecision"], "deny"
+    def test_corrupted_task_record_stop_failure_blocks_once_through_cli(self) -> None:
+        exit_code, _prompt, stderr = self.run_hook_cli(
+            "UserPromptSubmit",
+            self.payload(
+                "UserPromptSubmit", turn_id="turn-1", prompt="Implement feature"
+            ),
         )
-        self.assertEqual(stop_failure["decision"], "block")
-        self.assertIn("broken state", stop_failure["reason"])
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(stderr, "")
+        repository = initialize_repository(self.root)
+        record_intent(repository, session_id="session-1", data=self.intent())
+        path = task_path(repository, "session-1")
+        damaged = json.loads(path.read_text(encoding="utf-8"))
+        damaged["future_field"] = True
+        path.write_text(json.dumps(damaged), encoding="utf-8")
+        stop_payload = self.payload(
+            "Stop",
+            turn_id="turn-1",
+            stop_hook_active=False,
+            last_assistant_message=self.completion_handoff(),
+        )
+
+        first_code, first, first_stderr = self.run_hook_cli("Stop", stop_payload)
+        second_code, second, second_stderr = self.run_hook_cli(
+            "Stop",
+            self.payload(
+                "Stop",
+                turn_id="turn-1",
+                stop_hook_active=True,
+                last_assistant_message=self.completion_handoff(),
+            ),
+        )
+        third_code, third, third_stderr = self.run_hook_cli(
+            "Stop",
+            self.payload(
+                "Stop",
+                turn_id="turn-1",
+                stop_hook_active=True,
+                last_assistant_message=self.completion_handoff(),
+            ),
+        )
+
+        self.assertEqual((first_code, second_code, third_code), (0, 0, 0))
+        self.assertEqual(
+            (first_stderr, second_stderr, third_stderr), ("", "", "")
+        )
+        self.assertEqual(first["decision"], "block")
+        self.assertIn("malformed task state", first["reason"])
+        for terminal in (second, third):
+            self.assertNotIn("decision", terminal)
+            self.assertIn("withheld completion", terminal["systemMessage"])
+            self.assertIn("not admitted", terminal["systemMessage"])
+            self.assertIn("malformed task state", terminal["systemMessage"])
+
+    def test_unexpected_hook_exception_returns_truthful_json_through_cli(self) -> None:
+        stop_payload = self.payload(
+            "Stop",
+            turn_id="turn-1",
+            stop_hook_active=False,
+            last_assistant_message=self.completion_handoff(),
+        )
+        with mock.patch(
+            "northstar.cli.handle_hook", side_effect=ValueError("unexpected failure")
+        ):
+            first_code, first, first_stderr = self.run_hook_cli(
+                "Stop", stop_payload
+            )
+            second_code, second, second_stderr = self.run_hook_cli(
+                "Stop",
+                self.payload(
+                    "Stop",
+                    turn_id="turn-1",
+                    stop_hook_active=True,
+                    last_assistant_message=self.completion_handoff(),
+                ),
+            )
+
+        self.assertEqual((first_code, second_code), (0, 0))
+        self.assertEqual((first_stderr, second_stderr), ("", ""))
+        self.assertEqual(first["decision"], "block")
+        self.assertIn("unexpected failure", first["reason"])
+        self.assertNotIn("decision", second)
+        self.assertIn("not admitted", second["systemMessage"])
+        self.assertIn("unexpected failure", second["systemMessage"])
+        self.assertNotIn("Traceback", json.dumps((first, second)))
 
 
 def initialize_repository(root: Path):

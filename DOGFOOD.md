@@ -22,6 +22,23 @@ Do not record hypothetical problems.
 **Northstar implication:** What capability or rule might address this, if any.
 -->
 
+### 2026-09-02 — Early hook failures bypassed the Stop-loop terminator
+
+**Task:** Close the fail-closed reliability gap for persistent Stop-hook failures.
+
+**Observed behavior:** A corrupted task record or a session record archived after
+re-enabling Northstar failed before the task-backed repeated-blocker state could
+load. Every recursive Stop therefore returned another block. Unexpected exception
+types also escaped the hook command as tracebacks without hook JSON.
+
+**Why it matters:** Northstar could trap Codex in the same unbounded loop the
+terminal-withholding path was intended to prevent, while its outer failure boundary
+did not reliably preserve the hook protocol.
+
+**Northstar implication:** Stop-failure repetition must be tracked outside the task
+record, and the hook CLI boundary must turn every ordinary exception into truthful
+JSON with a visibly failed terminal escape.
+
 ### 2026-09-01 — Installed intent command required trial and error
 
 **Task:** Run the same isolated implementation task with Northstar enabled through the installed Codex hooks.

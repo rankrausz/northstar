@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,8 @@ from northstar.core import (
     Config,
     NorthstarError,
     Repository,
+    TASKS_RELATIVE_PATH,
+    atomic_write,
     discover_repository,
     northstar_is_enabled,
     repository_lock,
@@ -51,6 +54,8 @@ from northstar.tasks import (
 
 
 COMPLETION_HANDOFF_MAX_CHARS = 1200
+HOOK_FAILURES_RELATIVE_PATH = TASKS_RELATIVE_PATH / "hook-failures"
+HOOK_FAILURE_STATE_VERSION = 1
 
 
 def parse_hook_input(raw_input: bytes, expected_event: str) -> dict[str, Any]:
@@ -89,7 +94,9 @@ def handle_hook(event: str, raw_input: bytes) -> dict[str, Any]:
         raise NorthstarError(f"unsupported Northstar hook event {event!r}")
 
 
-def hook_failure(event: str, error: Exception) -> dict[str, Any]:
+def hook_failure(
+    event: str, error: Exception, raw_input: bytes | None = None
+) -> dict[str, Any]:
     reason = f"Northstar could not safely handle {event}: {error}"
     if event == "PreToolUse":
         return {
@@ -101,7 +108,147 @@ def hook_failure(event: str, error: Exception) -> dict[str, Any]:
         }
     if event == "UserPromptSubmit":
         return {"decision": "block", "reason": reason}
+    if event != "Stop":
+        return {"decision": "block", "reason": reason, "systemMessage": reason}
+
+    try:
+        repeated = _record_hook_failure(raw_input, event=event, error=error)
+    except Exception as persistence_error:
+        persistence_reason = (
+            f"{reason}; Northstar also could not retain the hook failure state: "
+            f"{persistence_error}"
+        )
+        return _terminal_warning((persistence_reason,))
+    if repeated:
+        return _terminal_warning((reason,))
     return {"decision": "block", "reason": reason, "systemMessage": reason}
+
+
+def clear_hook_failure(raw_input: bytes) -> None:
+    """Clear a prior Stop failure after this session reaches any successful hook."""
+
+    repository, session_id = _hook_failure_context(raw_input)
+    with repository_lock(repository):
+        path = _hook_failure_path(repository, session_id)
+        if path.is_symlink():
+            raise NorthstarError(
+                f"refusing to manage symlinked hook failure state {path}"
+            )
+        if path.exists() and not path.is_file():
+            raise NorthstarError(f"expected a hook failure-state file at {path}")
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as error:
+            raise NorthstarError(
+                f"cannot clear Northstar hook failure state {path}: {error}"
+            ) from error
+
+
+def _record_hook_failure(
+    raw_input: bytes | None, *, event: str, error: Exception
+) -> bool:
+    if raw_input is None:
+        raise NorthstarError("the original hook input is unavailable")
+    repository, session_id = _hook_failure_context(raw_input)
+    cause = hashlib.sha256(
+        (
+            f"{type(error).__module__}.{type(error).__qualname__}\0{error}"
+        ).encode("utf-8", errors="backslashreplace")
+    ).hexdigest()
+    with repository_lock(repository):
+        path = _hook_failure_path(repository, session_id)
+        directory = path.parent
+        if directory.is_symlink():
+            raise NorthstarError(
+                f"refusing to manage symlinked hook failure storage {directory}"
+            )
+        if directory.exists() and not directory.is_dir():
+            raise NorthstarError(f"expected a directory at {directory}")
+        try:
+            directory.mkdir(mode=0o700, exist_ok=True)
+        except OSError as directory_error:
+            raise NorthstarError(
+                f"cannot create Northstar hook failure storage {directory}: "
+                f"{directory_error}"
+            ) from directory_error
+        if path.is_symlink():
+            raise NorthstarError(
+                f"refusing to manage symlinked hook failure state {path}"
+            )
+        if path.exists() and not path.is_file():
+            raise NorthstarError(f"expected a hook failure-state file at {path}")
+
+        previous_cause: object = None
+        if path.is_file():
+            try:
+                previous = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeError, json.JSONDecodeError) as read_error:
+                raise NorthstarError(
+                    f"cannot read Northstar hook failure state {path}: {read_error}"
+                ) from read_error
+            if not isinstance(previous, dict):
+                raise NorthstarError(
+                    f"Northstar hook failure state {path} must be a JSON object"
+                )
+            previous_cause = previous.get("cause")
+        if previous_cause == cause:
+            return True
+
+        payload = {
+            "version": HOOK_FAILURE_STATE_VERSION,
+            "event": event,
+            "session_id": session_id,
+            "cause": cause,
+            "reason": str(error),
+        }
+        try:
+            atomic_write(
+                path,
+                (json.dumps(payload, indent=2, ensure_ascii=False) + "\n").encode(
+                    "utf-8"
+                ),
+                mode=0o600,
+            )
+        except OSError as write_error:
+            raise NorthstarError(
+                f"cannot write Northstar hook failure state {path}: {write_error}"
+            ) from write_error
+    return False
+
+
+def _hook_failure_context(raw_input: bytes) -> tuple[Repository, str]:
+    try:
+        data = json.loads(raw_input)
+    except (UnicodeError, json.JSONDecodeError) as error:
+        raise NorthstarError(
+            f"cannot identify the failed Stop hook session from its input: {error}"
+        ) from error
+    if not isinstance(data, dict):
+        raise NorthstarError(
+            "cannot identify the failed Stop hook session from a non-object input"
+        )
+    session_id = data.get("session_id")
+    cwd = data.get("cwd")
+    if not isinstance(session_id, str) or not session_id or len(session_id) > 512:
+        raise NorthstarError(
+            "cannot retain the failed Stop hook without a valid session_id"
+        )
+    if not isinstance(cwd, str) or not cwd:
+        raise NorthstarError("cannot retain the failed Stop hook without a valid cwd")
+    repository = discover_repository(Path(cwd))
+    tasks_directory = repository.root / TASKS_RELATIVE_PATH
+    if tasks_directory.is_symlink():
+        raise NorthstarError(f"refusing to inspect symlinked path {tasks_directory}")
+    if not tasks_directory.is_dir():
+        raise NorthstarError(
+            f"Northstar task storage is missing at {TASKS_RELATIVE_PATH}"
+        )
+    return repository, session_id
+
+
+def _hook_failure_path(repository: Repository, session_id: str) -> Path:
+    digest = hashlib.sha256(session_id.encode("utf-8")).hexdigest()
+    return repository.root / HOOK_FAILURES_RELATIVE_PATH / digest
 
 
 def _handle_prompt(

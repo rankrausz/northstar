@@ -23,7 +23,7 @@ from northstar.core import (
     set_northstar_enabled,
     status,
 )
-from northstar.hooks import handle_hook, hook_failure
+from northstar.hooks import clear_hook_failure, handle_hook, hook_failure
 from northstar.protocol import promotion_protocol, render_decision_message
 from northstar.tasks import (
     ADMISSION_ADMITTED,
@@ -444,10 +444,18 @@ def _require_enabled(repository: Repository) -> None:
 
 
 def _hook(event: str) -> int:
-    raw_input = sys.stdin.buffer.read()
+    raw_input: bytes | None = None
     try:
+        raw_input = sys.stdin.buffer.read()
         output = handle_hook(event, raw_input)
-    except (NorthstarError, OSError) as error:
-        output = hook_failure(event, error)
+    except Exception as error:
+        output = hook_failure(event, error, raw_input)
+    else:
+        try:
+            clear_hook_failure(raw_input)
+        except Exception:
+            # Successful hook handling is authoritative. Failure-marker cleanup is
+            # best effort and must not turn that success into a new hook failure.
+            pass
     print(json.dumps(output, ensure_ascii=False, separators=(",", ":")))
     return 0
