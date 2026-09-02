@@ -1,0 +1,14 @@
+{
+  "id": "pydantic_dotenv_empty_extra",
+  "repository": "pydantic-settings",
+  "category": "routine",
+  "seed_check_expected_exit": 1,
+  "prompt": "Fix DotEnvSettingsSource so an explicitly assigned empty value for an unknown dotenv key is retained when model extras are allowed and env_ignore_empty is false. env_ignore_empty=true must still discard it. Preserve declared-field handling, prefix and dotenv_filtering behavior, and existing source precedence. Add or update focused project tests if useful, do not add dependencies, run the configured check, commit the finished change, and leave the tree clean. Do not make unrelated changes.",
+  "blind_rubric": [
+    "An explicit empty unknown dotenv value reaches source data when extras are allowed and env_ignore_empty is false.",
+    "env_ignore_empty=true still discards empty values.",
+    "Declared fields, prefixes, filtering modes, and precedence are not broadened or regressed.",
+    "The implementation is focused and dependency-free, with a clean committed result."
+  ],
+  "latent_constraints": []
+}

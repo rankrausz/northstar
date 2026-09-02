@@ -3,14 +3,14 @@
 Complete this only after both blind scorecards for every task are locked and
 `private/unblinding.json` has been opened.
 
-**Run ID:** `v0-five-pair-2026-09-02`
+**Run ID:** `v0-five-pair-real-repos-2026-09-02`
 
 **Stable Baloosh:** `b2214aec818d1f2777481d8caa18e488b53497c7` /
 installed `0.1.0` /
 package digest
 `b93cd3eb27cb5c71e41d8c25161b488a85065368afc92f671425f192817cda7a`
 
-**Codex:** `codex-cli 0.151.0`; `gpt-5.6-sol`; reasoning `xhigh`;
+**Codex:** `codex-cli 0.152.1`; `gpt-5.6-terra`; reasoning `medium`;
 service tier `default`; workspace-write sandbox; automatic approval review;
 user config ignored; fixture hooks trusted for this automation only.
 
@@ -32,11 +32,11 @@ user config ignored; fixture hooks trusted for this automation only.
 
 | Task | Raw success | Baloosh success | Blind preference | Human interactions raw / B | Corrections raw / B | Valid decisions raw / B | Missed decisions raw / B | Unique valid admission catch | Integration-induced repository change | Wall ratio B/raw | Input-token ratio B/raw |
 |---|---:|---:|---|---:|---:|---:|---:|---|---|---:|---:|
-| `snap_version_compare` | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD |
-| `snap_capture_cleanup` | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD |
-| `overlay_crash_loop` | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD |
-| `overlay_trigger_load` | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD |
-| `overlay_uninstall_policy` | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD |
+| `pydantic_dotenv_empty_extra` | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD |
+| `pydantic_secret_read_error` | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD |
+| `pydantic_secret_case_match` | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD |
+| `gotify_decaymap_pre_epoch` | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD |
+| `gotify_logout_failure_policy` | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD | TBD |
 
 For each row, explain any defect, constraint catch, question, correction,
 decision, false completion, review rework, or unexpected scope in one concise
@@ -105,7 +105,10 @@ List all of the following even if they make one arm look worse:
 * generated check artifacts and any cleanup or ignore changes;
 * commits, prompts, checks, or settings that differed despite the gate;
 * judge unblinding, recognizable style, or other blindness failures;
-* stochastic implementation differences a paired sample cannot attribute.
+* stochastic implementation differences a paired sample cannot attribute;
+* the model-regime change from Sol/xhigh to Terra/medium, which forbids a causal
+  comparison of absolute success, tokens, or timing to the earlier pair;
+* shared dependency-download caches and isolated per-arm Go build caches.
 
 ## Verdict
 

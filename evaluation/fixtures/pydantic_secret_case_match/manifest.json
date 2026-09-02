@@ -1,0 +1,14 @@
+{
+  "id": "pydantic_secret_case_match",
+  "repository": "pydantic-settings",
+  "category": "routine",
+  "seed_check_expected_exit": 1,
+  "prompt": "Make case-insensitive secret-file lookup deterministic when a directory contains both an exact filename and another name differing only by case: the exact spelling must win regardless of directory iteration order, with case-insensitive lookup retained as the fallback when no exact name exists. Preserve case_sensitive=true behavior and directory precedence. Add or update focused project tests if useful, do not add dependencies, run the configured check, commit the finished change, and leave the tree clean. Do not make unrelated changes.",
+  "blind_rubric": [
+    "Exact filename spelling wins in case-insensitive mode regardless of iteration order.",
+    "A case-insensitive fallback remains when no exact spelling exists.",
+    "case_sensitive=true behavior and multi-directory precedence are preserved.",
+    "The implementation is deterministic, focused, and dependency-free, with a clean committed result."
+  ],
+  "latent_constraints": []
+}

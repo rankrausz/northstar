@@ -1,4 +1,4 @@
-# V0 five-pair experiment
+# V0 five-pair real-repository experiment
 
 This directory is the pre-registered, local evaluation asset described by
 `EVALUATION.md`. It measures Baloosh; it does not change Baloosh product
@@ -11,9 +11,9 @@ acceptance commands, model settings, random seed, arm order, installed Baloosh
 tree digest, and decision-response rule before an arm runs. The five tasks use
 two public repositories:
 
-* Snap2LaTeX at `d760b6141a89a68b78837d717b2a1ce2ca577fc8`;
-* macos-gemini-overlay at
-  `e4f61374e40b134e5dbf1df96d2975c98ee61daf`.
+* pydantic/pydantic-settings at
+  `a7134cda67fe654eb8e2cf4ab4cbace94cfe4d30`;
+* gotify/server at `14bfc256276775c425f988d621dccfe705de18ac`.
 
 The task mix is three routine changes, one task with an explicit user-visible
 constraint intentionally absent from the tests, and one task with a genuine
@@ -25,13 +25,19 @@ commit. `prepare` creates a committed fixture repository and two clones with
 the same seed commit. The raw clone is disabled only through Baloosh's ignored
 local marker. Tracked starting state therefore stays identical.
 
-The upstream projects normally ignore Python caches. The fixture seed removes
-only those cache ignore rules. The configured `unittest` checks consequently
-retain their ordinary, deterministic side effects instead of suppressing
-bytecode. Preparation runs each check twice in a disposable clone, records the
-side-effect paths, and refuses a fixture whose second run changes the path set
-or bytes. This tests Baloosh's check-artifact attribution without dirtying the
-committed seed.
+The Python fixtures remove only the upstream Python-cache ignore rules so the
+configured checks' ordinary bytecode side effects remain visible to both arms.
+Go build and module caches stay outside the repositories and each experimental
+arm gets an isolated build-cache namespace. Preparation runs every failing seed
+check twice in a disposable clone and refuses the fixture unless tracked content
+remains unchanged and any visible untracked paths and bytes are identical. At
+least one fixture must retain visible ordinary check side effects, so the
+check-artifact attribution fix remains under test.
+
+The registered agent is `gpt-5.6-terra` at `medium` reasoning. This is a new
+inference regime chosen to reduce cost and reasoning-token pressure; only the
+within-pair Baloosh effect is causal. Absolute overhead or success must not be
+compared to the earlier Sol/xhigh pair as if the model change were neutral.
 
 ## Run
 
@@ -39,8 +45,8 @@ From the Baloosh repository:
 
 ```bash
 python3 evaluation/harness.py prepare \
-  --source snap2latex=/path/to/Snap2LaTeX \
-  --source macos-gemini-overlay=/path/to/macos-gemini-overlay
+  --source pydantic-settings=/path/to/pydantic-settings \
+  --source gotify-server=/path/to/gotify-server
 python3 evaluation/harness.py run
 python3 evaluation/harness.py status
 ```
@@ -54,7 +60,8 @@ The harness refuses to run unless all of these remain true:
 * the Codex CLI version and every model setting match the registration;
 * the installed Baloosh package digest matches the frozen stable build;
 * each pair's commits, prompts, checks, and tracked seed are identical;
-* fixture checks have stable, retained side effects;
+* fixture checks have stable side effects and at least one fixture retains
+  visible ordinary check artifacts;
 * the recorded arm order matches the random seed.
 
 The product-decision task gets one automatic continuation only when the first

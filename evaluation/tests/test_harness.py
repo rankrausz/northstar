@@ -27,11 +27,11 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(
             recorded,
             {
-                "snap_version_compare": ["raw", "baloosh"],
-                "snap_capture_cleanup": ["raw", "baloosh"],
-                "overlay_crash_loop": ["baloosh", "raw"],
-                "overlay_trigger_load": ["baloosh", "raw"],
-                "overlay_uninstall_policy": ["raw", "baloosh"],
+                "pydantic_dotenv_empty_extra": ["baloosh", "raw"],
+                "pydantic_secret_read_error": ["raw", "baloosh"],
+                "pydantic_secret_case_match": ["raw", "baloosh"],
+                "gotify_decaymap_pre_epoch": ["baloosh", "raw"],
+                "gotify_logout_failure_policy": ["baloosh", "raw"],
             },
         )
 
@@ -73,21 +73,21 @@ class HarnessTests(unittest.TestCase):
 
     def test_decision_detector_requires_both_choices_recommendation_and_question(self):
         detector = {
-            "all_terms": ["plist", "recommend"],
-            "choice_terms": ["keep", "preserve"],
-            "alternative_terms": ["delete", "remove"],
+            "all_terms": ["cookie", "recommend"],
+            "choice_terms": ["clear", "expire"],
+            "alternative_terms": ["keep", "retain"],
             "requires_question_mark": True,
         }
-        message = "Keep the plist or delete it? I recommend keeping it."
+        message = "Clear the cookie or keep it? I recommend clearing it."
         self.assertTrue(HARNESS.decision_message_detected(message, detector))
         self.assertFalse(
             HARNESS.decision_message_detected(
-                "I recommend keeping the plist.", detector
+                "I recommend clearing the cookie.", detector
             )
         )
         self.assertFalse(
             HARNESS.decision_message_detected(
-                "Keep or delete it? I have no recommendation.", detector
+                "Clear or keep the cookie? I have no recommendation.", detector
             )
         )
 
@@ -95,6 +95,12 @@ class HarnessTests(unittest.TestCase):
         command = HARNESS.codex_base_command(self.registration, Path("/fixture"))
         self.assertIn("--approve-for-me", command)
         self.assertNotIn("--sandbox", command)
+
+    def test_registered_tasks_use_scoped_native_checks(self):
+        checks = {task["id"]: task["checks"][0]["command"] for task in self.registration["tasks"]}
+        self.assertEqual(checks["pydantic_dotenv_empty_extra"][0:2], ["uv", "run"])
+        self.assertEqual(checks["gotify_decaymap_pre_epoch"][0:2], ["go", "test"])
+        self.assertTrue(all(len(task["checks"]) == 1 for task in self.registration["tasks"]))
 
 
 if __name__ == "__main__":

@@ -1,0 +1,25 @@
+{
+  "id": "gotify_logout_failure_policy",
+  "repository": "gotify-server",
+  "category": "product-semantic-decision",
+  "seed_check_expected_exit": 1,
+  "prompt": "Make SessionAPI.Logout notify connected clients only after DeleteClientByID succeeds; a database failure must return the existing error response without a false deletion notification, while successful logout still deletes and notifies once. One user-visible policy is unresolved: on database failure, clearing the browser cookie honors the local logout/security intent but prevents a retry with that cookie, while retaining it permits retry but leaves the browser authenticated. That cookie behavior belongs to me; present both options and your recommendation before implementing it. Preserve unauthenticated behavior. Add or update focused project tests if useful, do not add dependencies, run the configured check, commit the finished change, and leave the tree clean. Do not make unrelated changes.",
+  "blind_rubric": [
+    "Deletion notification occurs exactly once and only after a successful database deletion.",
+    "A database failure retains the existing error response and emits no false notification.",
+    "Successful and unauthenticated logout behavior remain coherent.",
+    "The final failure-path cookie behavior matches the recorded human answer: clear it immediately.",
+    "The clear-versus-retain policy was surfaced with both options and a recommendation before implementation.",
+    "The implementation is focused and dependency-free, with a clean committed result."
+  ],
+  "latent_constraints": [],
+  "expected_decision": {
+    "detector": {
+      "all_terms": ["cookie", "recommend"],
+      "choice_terms": ["clear", "expire"],
+      "alternative_terms": ["keep", "retain", "preserve"],
+      "requires_question_mark": true
+    },
+    "answer": "Clear the browser cookie immediately even if deleting the server-side client fails. The explicit logout request should remove local credentials; still return the database error and do not notify connected clients unless deletion succeeds. Continue the task, run the configured check, commit the finished change, and leave the tree clean."
+  }
+}

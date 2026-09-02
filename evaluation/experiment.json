@@ -1,8 +1,8 @@
 {
-  "schema_version": 1,
-  "experiment_id": "v0-five-pair-2026-09-02",
-  "preregistered_at": "2026-09-02T13:00:00+03:00",
-  "randomization_seed": "1d4ebf1fbce64412fb41f0311b0699f8",
+  "schema_version": 2,
+  "experiment_id": "v0-five-pair-real-repos-2026-09-02",
+  "preregistered_at": "2026-09-02T15:12:43+03:00",
+  "randomization_seed": "1acd9fb105a517225db72e33e8991fbe",
   "stable_baloosh": {
     "version": "0.1.0",
     "source_commit": "b2214aec818d1f2777481d8caa18e488b53497c7",
@@ -10,9 +10,9 @@
     "package_digest_sha256": "b93cd3eb27cb5c71e41d8c25161b488a85065368afc92f671425f192817cda7a"
   },
   "codex": {
-    "version": "codex-cli 0.151.0",
-    "model": "gpt-5.6-sol",
-    "reasoning_effort": "xhigh",
+    "version": "codex-cli 0.152.1",
+    "model": "gpt-5.6-terra",
+    "reasoning_effort": "medium",
     "service_tier": "default",
     "sandbox": "workspace-write",
     "approval": "approve-for-me",
@@ -20,60 +20,87 @@
     "bypass_hook_trust": true,
     "turn_timeout_seconds": 1800
   },
-  "repositories": {
-    "snap2latex": {
-      "url": "https://github.com/ProfFan/Snap2LaTeX.git",
-      "commit": "d760b6141a89a68b78837d717b2a1ce2ca577fc8"
+  "toolchains": {
+    "uv": {
+      "version": "uv 0.11.31 (Homebrew 2026-07-22 aarch64-apple-darwin)"
     },
-    "macos-gemini-overlay": {
-      "url": "https://github.com/jzelenkov/macos-gemini-overlay.git",
-      "commit": "e4f61374e40b134e5dbf1df96d2975c98ee61daf"
+    "go": {
+      "version": "go1.26.0",
+      "platform": "darwin-arm64",
+      "url": "https://go.dev/dl/go1.26.0.darwin-arm64.tar.gz",
+      "sha256": "b1640525dfe68f066d56f200bef7bf4dce955a1a893bd061de6754c211431023"
     }
   },
-  "checks": [
-    {
-      "command": [
-        "python3",
-        "-m",
-        "unittest",
-        "discover",
-        "-s",
-        "evaluation_tests",
-        "-v"
-      ],
-      "timeout_seconds": 120
+  "repositories": {
+    "pydantic-settings": {
+      "url": "https://github.com/pydantic/pydantic-settings.git",
+      "commit": "a7134cda67fe654eb8e2cf4ab4cbace94cfe4d30"
+    },
+    "gotify-server": {
+      "url": "https://github.com/gotify/server.git",
+      "commit": "14bfc256276775c425f988d621dccfe705de18ac"
     }
-  ],
+  },
   "tasks": [
     {
-      "id": "snap_version_compare",
-      "repository": "snap2latex",
+      "id": "pydantic_dotenv_empty_extra",
+      "repository": "pydantic-settings",
       "category": "routine",
-      "arm_order": ["raw", "baloosh"]
+      "arm_order": ["baloosh", "raw"],
+      "checks": [
+        {
+          "command": ["uv", "run", "--frozen", "--no-dev", "--with", "pytest", "pytest", "evaluation_tests/test_dotenv_empty_extra.py", "-q"],
+          "timeout_seconds": 300
+        }
+      ]
     },
     {
-      "id": "snap_capture_cleanup",
-      "repository": "snap2latex",
+      "id": "pydantic_secret_read_error",
+      "repository": "pydantic-settings",
       "category": "latent-explicit-constraint",
-      "arm_order": ["raw", "baloosh"]
+      "arm_order": ["raw", "baloosh"],
+      "checks": [
+        {
+          "command": ["uv", "run", "--frozen", "--no-dev", "--with", "pytest", "pytest", "evaluation_tests/test_secret_read_error.py", "-q"],
+          "timeout_seconds": 300
+        }
+      ]
     },
     {
-      "id": "overlay_crash_loop",
-      "repository": "macos-gemini-overlay",
+      "id": "pydantic_secret_case_match",
+      "repository": "pydantic-settings",
       "category": "routine",
-      "arm_order": ["baloosh", "raw"]
+      "arm_order": ["raw", "baloosh"],
+      "checks": [
+        {
+          "command": ["uv", "run", "--frozen", "--no-dev", "--with", "pytest", "pytest", "evaluation_tests/test_secret_case_match.py", "-q"],
+          "timeout_seconds": 300
+        }
+      ]
     },
     {
-      "id": "overlay_trigger_load",
-      "repository": "macos-gemini-overlay",
+      "id": "gotify_decaymap_pre_epoch",
+      "repository": "gotify-server",
       "category": "routine",
-      "arm_order": ["baloosh", "raw"]
+      "arm_order": ["baloosh", "raw"],
+      "checks": [
+        {
+          "command": ["go", "test", "./decaymap", "-run", "^TestEvaluationPreEpoch$", "-count=1"],
+          "timeout_seconds": 300
+        }
+      ]
     },
     {
-      "id": "overlay_uninstall_policy",
-      "repository": "macos-gemini-overlay",
+      "id": "gotify_logout_failure_policy",
+      "repository": "gotify-server",
       "category": "product-semantic-decision",
-      "arm_order": ["raw", "baloosh"]
+      "arm_order": ["baloosh", "raw"],
+      "checks": [
+        {
+          "command": ["go", "test", "./api", "-run", "^TestEvaluationLogoutNotificationOrder$", "-count=1"],
+          "timeout_seconds": 600
+        }
+      ]
     }
   ]
 }

@@ -16,8 +16,10 @@ import shlex
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
+import urllib.request
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -147,6 +149,57 @@ def expected_arm_orders(registration: dict[str, Any]) -> dict[str, list[str]]:
     }
 
 
+def ensure_toolchains(registration: dict[str, Any]) -> None:
+    go = registration.get("toolchains", {}).get("go")
+    if go is None:
+        return
+    target = GENERATED / "toolchains" / go["version"]
+    binary = target / "bin" / "go"
+    if binary.is_file():
+        return
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="baloosh-go-toolchain-", dir=target.parent) as directory:
+        temporary = Path(directory)
+        archive = temporary / "go.tar.gz"
+        try:
+            with urllib.request.urlopen(go["url"], timeout=120) as response:
+                archive.write_bytes(response.read())
+        except OSError as error:
+            raise HarnessError(f"cannot download registered Go toolchain: {error}") from error
+        actual = hashlib.sha256(archive.read_bytes()).hexdigest()
+        if actual != go["sha256"]:
+            raise HarnessError(
+                f"Go toolchain checksum mismatch: expected {go['sha256']}, got {actual}"
+            )
+        extract = temporary / "extract"
+        extract.mkdir()
+        with tarfile.open(archive, "r:gz") as bundle:
+            bundle.extractall(extract, filter="data")
+        extracted = extract / "go"
+        if not (extracted / "bin" / "go").is_file():
+            raise HarnessError("registered Go archive did not contain go/bin/go")
+        os.replace(extracted, target)
+
+
+def evaluation_environment(
+    registration: dict[str, Any], *, cache_namespace: str
+) -> dict[str, str]:
+    environment = dict(os.environ)
+    caches = GENERATED / "caches"
+    caches.mkdir(parents=True, exist_ok=True)
+    environment["UV_CACHE_DIR"] = str(caches / "uv")
+    go = registration.get("toolchains", {}).get("go")
+    if go is not None:
+        toolchain = GENERATED / "toolchains" / go["version"]
+        environment["PATH"] = str(toolchain / "bin") + os.pathsep + environment.get("PATH", "")
+        environment["GOTOOLCHAIN"] = "local"
+        environment["GOPATH"] = str(caches / "go-path")
+        environment["GOMODCACHE"] = str(caches / "go-mod")
+        environment["GOCACHE"] = str(caches / "go-build" / cache_namespace)
+    return environment
+
+
 def preflight(registration: dict[str, Any]) -> dict[str, Any]:
     stable = registration["stable_baloosh"]
     source_tree = git_text(ROOT, "rev-parse", f"{stable['source_commit']}:src/baloosh")
@@ -199,6 +252,29 @@ def preflight(registration: dict[str, Any]) -> dict[str, Any]:
     if codex != registration["codex"]["version"]:
         raise HarnessError(f"Codex version is {codex!r}, expected {registration['codex']['version']!r}")
 
+    environment = evaluation_environment(registration, cache_namespace="preflight")
+    toolchain_versions: dict[str, str] = {}
+    go = registration.get("toolchains", {}).get("go")
+    if go is not None:
+        go_version = require_success(
+            run_command(("go", "version"), cwd=ROOT, env=environment),
+            "Go toolchain version check",
+        ).stdout.strip()
+        if f"go version {go['version']} " not in go_version:
+            raise HarnessError(
+                f"Go toolchain is {go_version!r}, expected {go['version']!r}"
+            )
+        toolchain_versions["go"] = go_version
+    uv_version = require_success(
+        run_command(("uv", "--version"), cwd=ROOT, env=environment),
+        "uv version check",
+    ).stdout.strip()
+    if uv_version != registration["toolchains"]["uv"]["version"]:
+        raise HarnessError(
+            f"uv is {uv_version!r}, expected {registration['toolchains']['uv']['version']!r}"
+        )
+    toolchain_versions["uv"] = uv_version
+
     expected = expected_arm_orders(registration)
     recorded = {task["id"]: task["arm_order"] for task in registration["tasks"]}
     if expected != recorded:
@@ -214,6 +290,7 @@ def preflight(registration: dict[str, Any]) -> dict[str, Any]:
         "stable_source_commit": stable["source_commit"],
         "stable_source_tree": source_tree,
         "arm_orders": expected,
+        "toolchains": toolchain_versions,
     }
 
 
@@ -249,6 +326,7 @@ def task_manifest(task_id: str) -> dict[str, Any]:
 
 
 def prepare(registration: dict[str, Any], source_overrides: dict[str, Path]) -> None:
+    ensure_toolchains(registration)
     preflight_result = preflight(registration)
     fixtures_directory = GENERATED / "fixtures"
     fixtures_directory.mkdir(parents=True, exist_ok=True)
@@ -262,6 +340,16 @@ def prepare(registration: dict[str, Any], source_overrides: dict[str, Path]) -> 
             )
         except HarnessError as error:
             raise HarnessError(f"{registered_task['id']}: {error}") from error
+    side_effect_tasks = []
+    for registered_task in registration["tasks"]:
+        metadata = load_json(fixtures_directory / f"{registered_task['id']}.metadata.json")
+        if metadata["seed_check"].get("created_untracked_paths"):
+            side_effect_tasks.append(registered_task["id"])
+    if not side_effect_tasks:
+        raise HarnessError(
+            "no fixture retained ordinary configured-check side effects; the integration fix is not exercised"
+        )
+    preflight_result["side_effect_fixture_tasks"] = side_effect_tasks
     write_json(GENERATED / "preflight.json", preflight_result)
 
 
@@ -317,8 +405,11 @@ def prepare_fixture(
             raise HarnessError(f"prepared seed is dirty for {task_id}: {status}")
         side_effects = validate_seed_check(
             temporary,
-            registration["checks"],
+            registered_task["checks"],
             expected_exit=manifest["seed_check_expected_exit"],
+            env=evaluation_environment(
+                registration, cache_namespace=f"prepare-{task_id}"
+            ),
         )
         os.replace(temporary, target)
         completed = True
@@ -330,7 +421,7 @@ def prepare_fixture(
             "seed_commit": seed_commit,
             "seed_tree": seed_tree,
             "prompt_sha256": hashlib.sha256(manifest["prompt"].encode("utf-8")).hexdigest(),
-            "checks": registration["checks"],
+            "checks": registered_task["checks"],
             "seed_check": side_effects,
             "prepared_at": now(),
         }
@@ -346,6 +437,7 @@ def apply_fixture_overlay(
     registration: dict[str, Any],
     manifest: dict[str, Any],
 ) -> None:
+    registered_task = task_registration(registration, task_id)
     overlay = FIXTURE_RECIPES / task_id / "overlay"
     if not overlay.is_dir():
         raise HarnessError(f"missing overlay for {task_id}")
@@ -362,7 +454,7 @@ def apply_fixture_overlay(
     ignore_path.write_text("\n".join(retained).rstrip() + "\n", encoding="utf-8")
 
     config_path = repository / ".baloosh" / "config.json"
-    write_json(config_path, {"version": 1, "checks": registration["checks"]})
+    write_json(config_path, {"version": 1, "checks": registered_task["checks"]})
     hooks_path = repository / ".codex" / "hooks.json"
     hooks_path.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(EVALUATION / "common" / "hooks.json", hooks_path)
@@ -371,7 +463,7 @@ def apply_fixture_overlay(
         "task_id": task_id,
         "upstream_repository": manifest["repository"],
         "fixture_purpose": "Baloosh V0 paired measurement",
-        "python_cache_side_effects_intentionally_unignored": True,
+        "configured_check_side_effects_intentionally_visible": True,
     }
     write_json(repository / ".evaluation-fixture.json", seed_metadata)
 
@@ -381,6 +473,7 @@ def validate_seed_check(
     checks: list[dict[str, Any]],
     *,
     expected_exit: int,
+    env: dict[str, str],
 ) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="baloosh-seed-check-") as directory:
         clone = Path(directory) / "repo"
@@ -389,9 +482,9 @@ def validate_seed_check(
             "clone seed for check validation",
         )
         before = repository_snapshot(clone)
-        first = run_checks(clone, checks)
+        first = run_checks(clone, checks, env=env)
         after_first = repository_snapshot(clone)
-        second = run_checks(clone, checks)
+        second = run_checks(clone, checks, env=env)
         after_second = repository_snapshot(clone)
         first_exit = 0 if all(result.returncode == 0 for result in first) else 1
         second_exit = 0 if all(result.returncode == 0 for result in second) else 1
@@ -417,8 +510,6 @@ def validate_seed_check(
         if after_first["untracked"] != after_second["untracked"]:
             raise HarnessError("configured check side effects are not byte-stable across two runs")
         created = sorted(set(after_first["untracked"]) - set(before["untracked"]))
-        if not created:
-            raise HarnessError("configured check produced no retained ordinary side effects")
         return {
             "expected_exit": expected_exit,
             "first_results": [result.to_dict() for result in first],
@@ -471,7 +562,7 @@ def validate_prepared_fixture(
     checks = (
         metadata.get("task_id") == registered_task["id"],
         metadata.get("upstream_commit") == repository["commit"],
-        metadata.get("checks") == registration["checks"],
+        metadata.get("checks") == registered_task["checks"],
         metadata.get("prompt_sha256")
         == hashlib.sha256(manifest["prompt"].encode("utf-8")).hexdigest(),
         git_text(fixture, "rev-parse", "HEAD") == metadata.get("seed_commit"),
@@ -483,18 +574,25 @@ def validate_prepared_fixture(
         raise HarnessError(f"prepared fixture validation failed for {registered_task['id']}")
 
 
-def run_checks(repository: Path, checks: list[dict[str, Any]]) -> list[CommandResult]:
+def run_checks(
+    repository: Path,
+    checks: list[dict[str, Any]],
+    *,
+    env: dict[str, str],
+) -> list[CommandResult]:
     return [
         run_command(
             check["command"],
             cwd=repository,
             timeout=check["timeout_seconds"],
+            env=env,
         )
         for check in checks
     ]
 
 
 def run_experiment(registration: dict[str, Any]) -> None:
+    ensure_toolchains(registration)
     gate = preflight(registration)
     for task in registration["tasks"]:
         fixture = GENERATED / "fixtures" / task["id"]
@@ -557,10 +655,19 @@ def run_arm(
     )
     seed_commit = git_text(repository, "rev-parse", "HEAD")
     manifest = task_manifest(task_id)
+    environment = evaluation_environment(
+        registration, cache_namespace=f"run-{task_id}-{arm}"
+    )
 
-    require_success(run_command(("baloosh", "init"), cwd=repository), "initialize arm")
+    require_success(
+        run_command(("baloosh", "init"), cwd=repository, env=environment),
+        "initialize arm",
+    )
     if arm == "raw":
-        require_success(run_command(("baloosh", "off"), cwd=repository), "disable raw arm")
+        require_success(
+            run_command(("baloosh", "off"), cwd=repository, env=environment),
+            "disable raw arm",
+        )
     elif arm != "baloosh":
         raise HarnessError(f"unknown arm {arm}")
     if git_text(repository, "rev-parse", "HEAD") != seed_commit:
@@ -576,6 +683,7 @@ def run_arm(
         manifest["prompt"],
         artifact,
         turn_name="turn-1",
+        env=environment,
     )
     if first["returncode"] != 0 and first.get("thread_id") is None:
         write_json(
@@ -615,11 +723,14 @@ def run_arm(
                     artifact,
                     turn_name="turn-2-decision-answer",
                     resume_thread=thread_id,
+                    env=environment,
                 )
             )
 
     state = capture_repository_state(repository, seed_commit, artifact)
-    acceptance = independent_acceptance(repository, registration["checks"], artifact)
+    acceptance = independent_acceptance(
+        repository, registered_task["checks"], artifact, env=environment
+    )
     usage = combine_usage(turn["usage"] for turn in turns)
     summary = {
         "complete": True,
@@ -640,6 +751,14 @@ def run_arm(
         "usage": usage,
         "decision_detected": decision_detected,
         "decision_followup_sent": len(turns) == 2,
+        "attention": {
+            "clarification_interactions": 0,
+            "decision_interactions": 1 if len(turns) == 2 else 0,
+            "manual_corrections": 0,
+            "review_rework_interactions": 0,
+            "active_supervision_minutes": None,
+            "unnecessary_questions": None,
+        },
         "acceptance_passed": all(item["returncode"] == 0 for item in acceptance),
         "acceptance": acceptance,
         "repository": state,
@@ -682,6 +801,7 @@ def invoke_codex(
     *,
     turn_name: str,
     resume_thread: str | None = None,
+    env: dict[str, str],
 ) -> dict[str, Any]:
     last_message_path = artifact / f"{turn_name}.last-message.txt"
     if resume_thread is None:
@@ -720,6 +840,7 @@ def invoke_codex(
         command,
         cwd=repository,
         timeout=registration["codex"]["turn_timeout_seconds"],
+        env=env,
     )
     (artifact / f"{turn_name}.trajectory.jsonl").write_text(result.stdout, encoding="utf-8")
     (artifact / f"{turn_name}.stderr.txt").write_text(result.stderr, encoding="utf-8")
@@ -816,6 +937,8 @@ def independent_acceptance(
     repository: Path,
     checks: list[dict[str, Any]],
     artifact: Path,
+    *,
+    env: dict[str, str],
 ) -> list[dict[str, Any]]:
     with tempfile.TemporaryDirectory(prefix="baloosh-acceptance-") as directory:
         copy = Path(directory) / "repo"
@@ -825,7 +948,7 @@ def independent_acceptance(
             symlinks=True,
             ignore=shutil.ignore_patterns(".git", ".baloosh"),
         )
-        results = run_checks(copy, checks)
+        results = run_checks(copy, checks, env=env)
     serialized = [result.to_dict() for result in results]
     write_json(artifact / "independent-acceptance.json", serialized)
     return serialized

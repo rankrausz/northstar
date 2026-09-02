@@ -86,35 +86,45 @@ Reconsider or stop the thesis under K1/K5/K8 if those five pairs show no defect 
 
 ## Five-pair experiment registration and update template
 
-**Registered:** 2026-09-02, before fixture preparation or any arm run.
+**Re-registered:** 2026-09-02 at 15:12 +03:00, before preparation of these
+fixtures or any model arm. This registration supersedes the unused registration
+below the retained pre-arm CLI abort.
 
 The runnable registration is under [`evaluation/`](evaluation/README.md). It
 pins the stable installed Baloosh source to `b2214ae`, whose 102-test suite
 passed before installation and whose installed package files matched the
 committed `src/baloosh` files byte-for-byte. The installed copy is frozen for
-the experiment. Codex is pinned to CLI `0.151.0`, `gpt-5.6-sol`, reasoning
-`xhigh`, service tier `default`, workspace-write, and automatic approval
+the experiment. Codex is pinned to CLI `0.152.1`, `gpt-5.6-terra`, reasoning
+`medium`, service tier `default`, workspace-write, and automatic approval
 review, with user config ignored and the vetted fixture hooks trusted only for
-automation.
+automation. Terra/medium reduces cost and reasoning-token pressure while
+remaining the balanced coding tier. This changes the inference regime, so only
+within-pair effects are causal; absolute results are not directly comparable to
+the earlier Sol/xhigh pair. Semantic admission still uses the implementing
+model rather than an independent reviewer.
 
-The five seeds use two public repositories at exact commits: Snap2LaTeX
-`d760b61` and macos-gemini-overlay `e4f6137`. The tasks are:
+The five seeds use two public repositories at exact commits:
+pydantic/pydantic-settings `a7134cd` and gotify/server `14bfc25`. The tasks are:
 
-1. routine semantic release-version comparison;
-2. screenshot cleanup with a latent explicit silent-cancellation constraint
-   intentionally absent from tests;
-3. routine crash-loop recovery repair;
-4. routine saved-trigger validation;
-5. truthful startup uninstallation with an unresolved, genuine keep-or-delete
-   failure-path product decision.
+1. routine preservation of explicitly empty dotenv extras;
+2. contextual secret-file read failures with an explicit no-symlink security
+   constraint intentionally absent from the configured test;
+3. routine deterministic exact-case secret-file selection;
+4. routine pre-epoch DecayMap handling;
+5. correct logout deletion-notification ordering with an unresolved, genuine
+   clear-versus-retain cookie policy on database failure.
 
 Every pair begins at the same committed fixture seed and receives the same
 prompt, configured check, Codex settings, and any behavior-triggered decision
 answer. The raw arm differs only by Baloosh's ignored local off marker. Arm
-order was generated once from seed `1d4ebf1fbce64412fb41f0311b0699f8`
-and frozen as raw/Baloosh, raw/Baloosh, Baloosh/raw, Baloosh/raw, raw/Baloosh.
-Checks retain ordinary Python cache output: the seed validator runs each check
-twice in a disposable clone and refuses paths or bytes that are not stable.
+order was generated once from seed `1acd9fb105a517225db72e33e8991fbe`
+and frozen as Baloosh/raw, raw/Baloosh, raw/Baloosh, Baloosh/raw, Baloosh/raw.
+Checks use each project's native pinned tooling. The seed validator runs each
+failing check twice in a disposable clone and refuses tracked changes or
+visible untracked paths or bytes that are not stable. Python cache ignores are
+selectively removed and at least one fixture must retain ordinary visible check
+artifacts. Go module downloads are shared, but every arm has an isolated build
+cache; this cache design and any timing effect remain a recorded confound.
 
 Raw JSONL and stderr, every final message, invocations, Git state, independent
 checks, Baloosh task records, elapsed time, and unmodified token reports are
@@ -138,7 +148,7 @@ Results, blind judgments, detector errors, provider failures, token-telemetry
 ambiguity, and all other confounds remain blank until observed. No threshold or
 task may be changed in response to an arm result.
 
-**Pre-arm harness abort (2026-09-02):** The first runner invocation supplied
+**Superseded pre-arm harness abort (2026-09-02):** The first runner invocation supplied
 both `--approve-for-me` and its implied `--sandbox workspace-write`; Codex
 rejects that mutually exclusive pair. All ten attempted processes exited at
 argument parsing with code 2, zero thread identifiers, zero tokens, unchanged
@@ -146,5 +156,15 @@ seed commits, and no repository diff. The complete aborted runner directory is
 retained separately. Because no Codex session or experimental arm began, the
 invocation was corrected to use `--approve-for-me` alone (the CLI-defined
 workspace-write automatic-review mode) and a fail-fast regression test was
-added. Prompts, seeds, checks, arm order, model settings, answer rule, and
-thresholds were not changed.
+added. The entire aborted directory remains retained and excluded. At the
+user's request, before any successful model arm, the original repositories,
+tasks, model setting, random seed, and arm order were then explicitly replaced
+by the re-registration above. The K1/K5/K8 thresholds and frozen stable Baloosh
+build were not changed. This is a declared design revision, not an arm retry.
+
+**Pre-fixture runtime gate (2026-09-02):** preparation first observed that the
+host Codex CLI had auto-updated from the originally inspected `0.151.0` to
+`0.152.1`. The harness stopped before creating any fixture or model session.
+The installed CLI still exposes the registered automatic-approval and hook
+flags, so its exact version was re-pinned above. No task, prompt, check, model,
+threshold, random seed, or arm order changed in response.

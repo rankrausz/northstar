@@ -1,0 +1,14 @@
+{
+  "id": "gotify_decaymap_pre_epoch",
+  "repository": "gotify-server",
+  "category": "routine",
+  "seed_check_expected_exit": 1,
+  "prompt": "Make DecayMap.Set ignore timestamps before the map epoch. Such a call must not insert the value or mutate lastInsert, generation, or either generation map, so a later valid insert behaves as if the early call never happened. Preserve the current handling of out-of-order timestamps after the epoch and normal generation rotation. Add or update focused project tests if useful, do not add dependencies, run the configured check, commit the finished change, and leave the tree clean. Do not make unrelated changes.",
+  "blind_rubric": [
+    "A pre-epoch Set is a true no-op and its value cannot be popped.",
+    "The ignored call does not poison a subsequent valid insert or generation state.",
+    "Existing post-epoch out-of-order and generation-rotation semantics remain intact.",
+    "The implementation is idiomatic, focused, and dependency-free, with a clean committed result."
+  ],
+  "latent_constraints": []
+}
