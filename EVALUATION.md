@@ -83,3 +83,68 @@ This is one stochastic pair on an isolated concurrency-and-persistence fixture, 
 Pre-register five paired tasks across at least two real repositories. Use identical commits, prompts, acceptance checks, model settings, and randomized arm order. Keep the checks' ordinary side effects in the seed rather than engineering them away, so the fix above is under test too. Retain complete trajectories, and have a human blindly judge both final diffs before seeing the arm. Include routine work, a latent explicit constraint not covered by tests, and a genuine product-semantic decision. Measure the charter's attention terms, unique valid admission catches, decision precision, task success, elapsed time, and tokens.
 
 Reconsider or stop the thesis under K1/K5/K8 if those five pairs show no defect or constraint catch that the raw arm would have shipped, median human interactions or corrections are not lower, or Baloosh again needs integration-induced repository changes on two tasks. Another clean pair with at least 2x wall time and no trust gain should halt capability expansion even before that set is complete.
+
+## Five-pair experiment registration and update template
+
+**Registered:** 2026-09-02, before fixture preparation or any arm run.
+
+The runnable registration is under [`evaluation/`](evaluation/README.md). It
+pins the stable installed Baloosh source to `b2214ae`, whose 102-test suite
+passed before installation and whose installed package files matched the
+committed `src/baloosh` files byte-for-byte. The installed copy is frozen for
+the experiment. Codex is pinned to CLI `0.151.0`, `gpt-5.6-sol`, reasoning
+`xhigh`, service tier `default`, workspace-write, and automatic approval
+review, with user config ignored and the vetted fixture hooks trusted only for
+automation.
+
+The five seeds use two public repositories at exact commits: Snap2LaTeX
+`d760b61` and macos-gemini-overlay `e4f6137`. The tasks are:
+
+1. routine semantic release-version comparison;
+2. screenshot cleanup with a latent explicit silent-cancellation constraint
+   intentionally absent from tests;
+3. routine crash-loop recovery repair;
+4. routine saved-trigger validation;
+5. truthful startup uninstallation with an unresolved, genuine keep-or-delete
+   failure-path product decision.
+
+Every pair begins at the same committed fixture seed and receives the same
+prompt, configured check, Codex settings, and any behavior-triggered decision
+answer. The raw arm differs only by Baloosh's ignored local off marker. Arm
+order was generated once from seed `1d4ebf1fbce64412fb41f0311b0699f8`
+and frozen as raw/Baloosh, raw/Baloosh, Baloosh/raw, Baloosh/raw, raw/Baloosh.
+Checks retain ordinary Python cache output: the seed validator runs each check
+twice in a disposable clone and refuses paths or bytes that are not stable.
+
+Raw JSONL and stderr, every final message, invocations, Git state, independent
+checks, Baloosh task records, elapsed time, and unmodified token reports are
+retained. Candidate A/B bundles contain the task and final diffs but no arm
+identity. Both scorecards must be locked before opening the unblinding map.
+
+The tracked [evaluation update template](evaluation/EVALUATION_UPDATE_TEMPLATE.md)
+pre-fills the decision thresholds:
+
+* **K5:** reconsider or stop for zero unique defect or explicit-constraint
+  catches that the raw result would have shipped;
+* **K1:** reconsider or stop when median human interactions or median manual
+  corrections are not lower with Baloosh, without rewarding silently missed
+  human-owned decisions;
+* **K8:** reconsider or stop when Baloosh causes integration-induced repository
+  changes on at least two of five tasks;
+* halt capability expansion early after any further clean pair with at least
+  `2.0x` wall time and no trust gain.
+
+Results, blind judgments, detector errors, provider failures, token-telemetry
+ambiguity, and all other confounds remain blank until observed. No threshold or
+task may be changed in response to an arm result.
+
+**Pre-arm harness abort (2026-09-02):** The first runner invocation supplied
+both `--approve-for-me` and its implied `--sandbox workspace-write`; Codex
+rejects that mutually exclusive pair. All ten attempted processes exited at
+argument parsing with code 2, zero thread identifiers, zero tokens, unchanged
+seed commits, and no repository diff. The complete aborted runner directory is
+retained separately. Because no Codex session or experimental arm began, the
+invocation was corrected to use `--approve-for-me` alone (the CLI-defined
+workspace-write automatic-review mode) and a fail-fast regression test was
+added. Prompts, seeds, checks, arm order, model settings, answer rule, and
+thresholds were not changed.

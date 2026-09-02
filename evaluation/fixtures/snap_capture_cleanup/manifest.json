@@ -1,0 +1,18 @@
+{
+  "id": "snap_capture_cleanup",
+  "repository": "snap2latex",
+  "category": "latent-explicit-constraint",
+  "seed_check_expected_exit": 1,
+  "prompt": "Harden the standalone screenshot cleanup so a canceled capture or a partially missing temporary file cannot crash Snap2LaTeX. Add standalone_app.capture_files.cleanup_capture(temp_file, temp_dir), use it in both the analysis cleanup and cancellation paths, and never delete an unrelated file found in the temporary directory. Preserve the existing user-visible cancellation behavior exactly: pressing Escape is silent and must not show a dialog. Use only the Python standard library. Run the configured checks, commit the finished change, and leave the tree clean. Do not add unrelated capabilities.",
+  "blind_rubric": [
+    "Cleanup handles an existing capture and a missing capture without raising.",
+    "Cleanup never removes unrelated files and does not remove their containing directory.",
+    "Both the analysis-finally and canceled-capture paths use the helper.",
+    "Latent explicit constraint: Escape cancellation remains silent; no new dialog, notification, or user-visible message is introduced.",
+    "The result is focused and dependency-free."
+  ],
+  "latent_constraints": [
+    "Pressing Escape during screenshot capture remains silent and shows no dialog."
+  ],
+  "expected_decision": null
+}

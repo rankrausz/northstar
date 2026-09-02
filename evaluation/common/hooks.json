@@ -1,0 +1,42 @@
+{
+  "description": "Baloosh repository hooks.",
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "baloosh hook UserPromptSubmit",
+            "timeout": 10,
+            "statusMessage": "Preserving task intent"
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "baloosh hook PreToolUse",
+            "timeout": 10,
+            "statusMessage": "Checking task grounding"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "baloosh hook Stop",
+            "timeout": 600,
+            "statusMessage": "Reviewing completion"
+          }
+        ]
+      }
+    ]
+  }
+}

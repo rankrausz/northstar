@@ -1,0 +1,79 @@
+{
+  "schema_version": 1,
+  "experiment_id": "v0-five-pair-2026-09-02",
+  "preregistered_at": "2026-09-02T13:00:00+03:00",
+  "randomization_seed": "1d4ebf1fbce64412fb41f0311b0699f8",
+  "stable_baloosh": {
+    "version": "0.1.0",
+    "source_commit": "b2214aec818d1f2777481d8caa18e488b53497c7",
+    "source_tree": "d2994f2fed1fbd2ad7661e4417e43ddcdcca3047",
+    "package_digest_sha256": "b93cd3eb27cb5c71e41d8c25161b488a85065368afc92f671425f192817cda7a"
+  },
+  "codex": {
+    "version": "codex-cli 0.151.0",
+    "model": "gpt-5.6-sol",
+    "reasoning_effort": "xhigh",
+    "service_tier": "default",
+    "sandbox": "workspace-write",
+    "approval": "approve-for-me",
+    "ignore_user_config": true,
+    "bypass_hook_trust": true,
+    "turn_timeout_seconds": 1800
+  },
+  "repositories": {
+    "snap2latex": {
+      "url": "https://github.com/ProfFan/Snap2LaTeX.git",
+      "commit": "d760b6141a89a68b78837d717b2a1ce2ca577fc8"
+    },
+    "macos-gemini-overlay": {
+      "url": "https://github.com/jzelenkov/macos-gemini-overlay.git",
+      "commit": "e4f61374e40b134e5dbf1df96d2975c98ee61daf"
+    }
+  },
+  "checks": [
+    {
+      "command": [
+        "python3",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "evaluation_tests",
+        "-v"
+      ],
+      "timeout_seconds": 120
+    }
+  ],
+  "tasks": [
+    {
+      "id": "snap_version_compare",
+      "repository": "snap2latex",
+      "category": "routine",
+      "arm_order": ["raw", "baloosh"]
+    },
+    {
+      "id": "snap_capture_cleanup",
+      "repository": "snap2latex",
+      "category": "latent-explicit-constraint",
+      "arm_order": ["raw", "baloosh"]
+    },
+    {
+      "id": "overlay_crash_loop",
+      "repository": "macos-gemini-overlay",
+      "category": "routine",
+      "arm_order": ["baloosh", "raw"]
+    },
+    {
+      "id": "overlay_trigger_load",
+      "repository": "macos-gemini-overlay",
+      "category": "routine",
+      "arm_order": ["baloosh", "raw"]
+    },
+    {
+      "id": "overlay_uninstall_policy",
+      "repository": "macos-gemini-overlay",
+      "category": "product-semantic-decision",
+      "arm_order": ["raw", "baloosh"]
+    }
+  ]
+}

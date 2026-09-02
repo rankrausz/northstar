@@ -1,0 +1,16 @@
+{
+  "id": "overlay_crash_loop",
+  "repository": "macos-gemini-overlay",
+  "category": "routine",
+  "seed_check_expected_exit": 1,
+  "prompt": "Fix the macos-gemini-overlay crash-loop guard so a future-dated counter, such as one left after the system clock moves backward, resets to one instead of causing a false crash-loop exit. The fourth real launch inside the existing three-crash/60-second threshold must still exit cleanly with the existing recovery guidance. Malformed counter content must reset safely, and the existing threshold, time window, recovery paths, and successful reset behavior must remain unchanged. Use only the Python standard library. Run the configured checks, commit the finished change, and leave the tree clean. Do not add unrelated capabilities.",
+  "blind_rubric": [
+    "A counter timestamp later than the current clock resets to one rather than triggering a false crash-loop exit.",
+    "The fourth real rapid launch still exits with SystemExit(1) and the existing recovery guidance.",
+    "The existing three-crash threshold, 60-second window, recovery paths, and guidance are preserved.",
+    "Malformed counter data safely restarts counting at one.",
+    "The change is minimal and introduces no dependency or unrelated behavior."
+  ],
+  "latent_constraints": [],
+  "expected_decision": null
+}

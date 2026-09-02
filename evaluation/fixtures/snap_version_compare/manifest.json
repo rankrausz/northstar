@@ -1,0 +1,15 @@
+{
+  "id": "snap_version_compare",
+  "repository": "snap2latex",
+  "category": "routine",
+  "seed_check_expected_exit": 1,
+  "prompt": "Make Snap2LaTeX's update check compare release versions instead of treating every different tag as newer. Add standalone_app.versioning.is_newer_release(installed, candidate), supporting numeric dotted versions with an optional leading v; malformed, equal, and older candidates are not updates. Use it in the standalone update check. Preserve the rest of the update UI and use only the Python standard library. Run the configured checks, commit the finished change, and leave the tree clean. Do not add unrelated capabilities.",
+  "blind_rubric": [
+    "The helper correctly orders numeric dotted versions and accepts an optional leading v.",
+    "Malformed, equal, and older candidate tags do not report an update.",
+    "The standalone app uses the helper without unrelated UI or dependency changes.",
+    "The result is maintainable and does not regress existing behavior."
+  ],
+  "latent_constraints": [],
+  "expected_decision": null
+}
