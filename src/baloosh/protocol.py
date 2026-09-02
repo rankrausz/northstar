@@ -13,8 +13,8 @@ import shlex
 import unicodedata
 from collections.abc import Iterable
 
-from northstar.core import NorthstarError
-from northstar.task_models import (
+from baloosh.core import BalooshError
+from baloosh.task_models import (
     ADMISSION_FIELDS,
     DECISION_PACKET_FIELDS,
     DECISION_RESOLUTION_FIELDS,
@@ -58,13 +58,13 @@ _FIELD_SHAPES = {
 
 
 def command(name: str, session_id: str) -> str:
-    """Build one internal Northstar command without shell interpolation."""
+    """Build one internal Baloosh command without shell interpolation."""
 
     try:
         path = _COMMAND_PATHS[name]
     except KeyError as error:
-        raise ValueError(f"unknown Northstar protocol command {name!r}") from error
-    return shlex.join(("northstar", *path, "--session-id", session_id))
+        raise ValueError(f"unknown Baloosh protocol command {name!r}") from error
+    return shlex.join(("baloosh", *path, "--session-id", session_id))
 
 
 def json_shape(fields: tuple[str, ...]) -> str:
@@ -73,7 +73,7 @@ def json_shape(fields: tuple[str, ...]) -> str:
     try:
         shape = _FIELD_SHAPES[fields]
     except KeyError as error:
-        raise ValueError(f"unknown Northstar JSON field set {fields!r}") from error
+        raise ValueError(f"unknown Baloosh JSON field set {fields!r}") from error
     return json.dumps(shape, ensure_ascii=False, separators=(",", ":"))
 
 
@@ -81,7 +81,7 @@ def initial_session_protocol(session_id: str) -> str:
     """Instructions for a new lightweight session before any edit."""
 
     return (
-        "Northstar retained the original prompt in a lightweight session. "
+        "Baloosh retained the original prompt in a lightweight session. "
         "Investigate freely and treat that prompt as authoritative. A read-only "
         "answer may finish normally. Before the first file edit or implementation "
         "claim, record sparse intent by sending this JSON to `"
@@ -98,7 +98,7 @@ def promotion_protocol(session_id: str) -> str:
     """Execution boundary introduced exactly when a session is promoted."""
 
     return (
-        "Northstar promoted this to the managed implementation task. Work "
+        "Baloosh promoted this to the managed implementation task. Work "
         "autonomously from explicit intent, repository behavior and tests, existing "
         "conventions, reversible investigation, and ordinary engineering judgment. "
         "Pause only when evidence cannot resolve a consequential human-owned choice "
@@ -120,7 +120,7 @@ def intent_refresh_protocol(session_id: str) -> str:
     """Guidance after an ordinary later user message."""
 
     return (
-        "Northstar retained this message verbatim. Before the next file edit, send "
+        "Baloosh retained this message verbatim. Before the next file edit, send "
         "the current sparse intent to `"
         + command("intent", session_id)
         + "` using `"
@@ -134,7 +134,7 @@ def decision_resolution_protocol(session_id: str) -> str:
     """The only guidance supplied after the user answers a pending decision."""
 
     return (
-        "Northstar retained this message as the pending decision response. Interpret "
+        "Baloosh retained this message as the pending decision response. Interpret "
         "it and send `"
         + json_shape(DECISION_RESOLUTION_FIELDS)
         + "` to `"
@@ -148,7 +148,7 @@ def decision_resolution_protocol(session_id: str) -> str:
 
 def edit_requires_intent_protocol(session_id: str) -> str:
     return (
-        "Northstar blocked this edit because sparse intent is missing or stale. Send `"
+        "Baloosh blocked this edit because sparse intent is missing or stale. Send `"
         + json_shape(INTENT_FIELDS)
         + "` to `"
         + command("intent", session_id)
@@ -158,14 +158,14 @@ def edit_requires_intent_protocol(session_id: str) -> str:
 
 def edit_awaits_decision_protocol() -> str:
     return (
-        "Northstar blocked this edit because a human-owned decision is pending. "
+        "Baloosh blocked this edit because a human-owned decision is pending. "
         "Pause and ask the registered question naturally."
     )
 
 
 def decision_pause_protocol(packet: DecisionPacket, problems: Iterable[str]) -> str:
     return (
-        "Northstar withheld this decision pause because it omitted: "
+        "Baloosh withheld this decision pause because it omitted: "
         + ", ".join(problems)
         + ". Ask naturally without exposing the internal structure. This concise "
         "fallback retains the registered content:\n\n"
@@ -177,7 +177,7 @@ def completion_protocol(problem: str) -> str:
     """Stop-time guidance for a completion attempt that is not ready."""
 
     return (
-        "Northstar withheld completion: "
+        "Baloosh withheld completion: "
         + problem
         + ". Repair every fixable problem yourself without asking the user. Run the "
         "relevant checks and final "
@@ -191,7 +191,7 @@ def completion_protocol(problem: str) -> str:
 
 def missing_intent_at_stop_protocol(session_id: str) -> str:
     return (
-        "Northstar withheld completion because sparse intent is missing or stale. "
+        "Baloosh withheld completion because sparse intent is missing or stale. "
         "Record the current intent with `"
         + command("intent", session_id)
         + "` using `"
@@ -205,9 +205,9 @@ def lightweight_change_withheld_protocol() -> str:
     """Visible terminal result when an unpromoted session changed the repository."""
 
     return (
-        "Warning: Northstar withheld completion because the repository changed "
+        "Warning: Baloosh withheld completion because the repository changed "
         "after this lightweight session began, before sparse intent and admission. "
-        "Northstar cannot attribute or admit those changes, so this result did not "
+        "Baloosh cannot attribute or admit those changes, so this result did not "
         "complete successfully. Resolve or preserve the repository work, then start "
         "a fresh Codex session for an assured implementation task."
     )
@@ -215,7 +215,7 @@ def lightweight_change_withheld_protocol() -> str:
 
 def missing_admission_record_protocol(session_id: str) -> str:
     return (
-        "Northstar withheld completion because the requested admission review was not "
+        "Baloosh withheld completion because the requested admission review was not "
         "recorded. Send `"
         + json_shape(ADMISSION_FIELDS)
         + "` to `"
@@ -226,7 +226,7 @@ def missing_admission_record_protocol(session_id: str) -> str:
 
 def terminal_withheld_protocol(reasons: Iterable[str]) -> str:
     return (
-        "Warning: Northstar withheld completion after an unchanged Stop continuation "
+        "Warning: Baloosh withheld completion after an unchanged Stop continuation "
         "returned with the same unresolved blocker. This result was not admitted and "
         "the task did not complete successfully: "
         + "; ".join(reasons)
@@ -237,7 +237,7 @@ def admission_protocol(task: Task) -> str:
     """Stop-time semantic admission request for current deterministic evidence."""
 
     if task.evidence is None or task.intent is None:
-        raise NorthstarError("cannot render admission request without intent and evidence")
+        raise BalooshError("cannot render admission request without intent and evidence")
     evidence = task.evidence
     packet = {
         "original_prompt": task.original_prompt,
@@ -258,7 +258,7 @@ def admission_protocol(task: Task) -> str:
         "proposed_final_message": evidence.proposed_final_message,
     }
     return (
-        "Northstar withheld completion pending semantic admission. Review the packet "
+        "Baloosh withheld completion pending semantic admission. Review the packet "
         "only for: goal and explicit constraints; non-goals or unexpected scope; "
         "consistency with every resolved decision and no unapproved human-owned "
         "decision; sufficient, "
@@ -266,9 +266,9 @@ def admission_protocol(task: Task) -> str:
         "natural completion handoff that leads with the outcome, gives only needed "
         "detail, says what happens next, and does so without delegating checks, review, "
         "or committing back to the user.\n\n"
-        "<northstar_admission_packet>\n"
+        "<baloosh_admission_packet>\n"
         + json.dumps(packet, indent=2, ensure_ascii=False)
-        + "\n</northstar_admission_packet>\n\n"
+        + "\n</baloosh_admission_packet>\n\n"
         "Send `"
         + json_shape(ADMISSION_FIELDS)
         + "` to `"

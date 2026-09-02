@@ -1,12 +1,12 @@
 {
-  "description": "Northstar repository hooks.",
+  "description": "Baloosh repository hooks.",
   "hooks": {
     "UserPromptSubmit": [
       {
         "hooks": [
           {
             "type": "command",
-            "command": "northstar hook UserPromptSubmit",
+            "command": "baloosh hook UserPromptSubmit",
             "timeout": 10,
             "statusMessage": "Preserving task intent"
           }
@@ -19,7 +19,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "northstar hook PreToolUse",
+            "command": "baloosh hook PreToolUse",
             "timeout": 10,
             "statusMessage": "Checking task grounding"
           }
@@ -31,7 +31,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "northstar hook Stop",
+            "command": "baloosh hook Stop",
             "timeout": 600,
             "statusMessage": "Reviewing completion"
           }

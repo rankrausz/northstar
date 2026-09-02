@@ -3,7 +3,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "northstar"
+name = "baloosh"
 version = "0.1.0"
 description = "Repository-native delegation and assurance for Codex"
 readme = "README.md"
@@ -21,11 +21,11 @@ classifiers = [
 ]
 
 [project.scripts]
-northstar = "northstar.cli:main"
+baloosh = "baloosh.cli:main"
 
 [project.urls]
-Repository = "https://github.com/rankrausz/northstar"
-Issues = "https://github.com/rankrausz/northstar/issues"
+Repository = "https://github.com/rankrausz/baloosh"
+Issues = "https://github.com/rankrausz/baloosh/issues"
 
 [tool.setuptools]
 package-dir = {"" = "src"}

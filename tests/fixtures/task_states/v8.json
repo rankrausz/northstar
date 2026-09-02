@@ -13,7 +13,7 @@
   "intent_message_count": 0,
   "lifecycle": "lightweight",
   "lightweight_start_fingerprint": "8888888888888888888888888888888888888888888888888888888888888888",
-  "original_prompt": "What should Northstar implement next?",
+  "original_prompt": "What should Baloosh implement next?",
   "pending_decision": null,
   "phase": "lightweight",
   "resolved_decisions": [],
@@ -23,7 +23,7 @@
   "stop_blocker": null,
   "user_messages": [
     {
-      "prompt": "What should Northstar implement next?",
+      "prompt": "What should Baloosh implement next?",
       "turn_id": "turn-1"
     }
   ],

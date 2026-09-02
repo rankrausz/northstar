@@ -4,7 +4,7 @@ import json
 import unittest
 from pathlib import Path
 
-from northstar.protocol import (
+from baloosh.protocol import (
     INITIAL_PROTOCOL_MAX_CHARS,
     INITIAL_PROTOCOL_MAX_WORDS,
     admission_protocol,
@@ -17,7 +17,7 @@ from northstar.protocol import (
     json_shape,
     promotion_protocol,
 )
-from northstar.task_models import (
+from baloosh.task_models import (
     ADMISSION_FIELDS,
     DECISION_PACKET_FIELDS,
     DECISION_RESOLUTION_FIELDS,
@@ -83,7 +83,7 @@ class ProtocolTests(unittest.TestCase):
     def test_commands_and_json_shapes_use_canonical_definitions(self) -> None:
         self.assertEqual(
             command("decision_open", "session with spaces"),
-            "northstar decision open --session-id 'session with spaces'",
+            "baloosh decision open --session-id 'session with spaces'",
         )
         for fields in (
             INTENT_FIELDS,

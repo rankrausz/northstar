@@ -1,4 +1,4 @@
-"""Codex lifecycle hook handlers for Northstar V0."""
+"""Codex lifecycle hook handlers for Baloosh V0."""
 
 from __future__ import annotations
 
@@ -7,26 +7,26 @@ import json
 from pathlib import Path
 from typing import Any
 
-from northstar.admission import (
+from baloosh.admission import (
     collect_evidence,
     deterministic_blockers,
     mark_review_requested,
     record_terminal_withheld,
     snapshot_repository,
 )
-from northstar.core import (
+from baloosh.core import (
     Config,
-    NorthstarError,
+    BalooshError,
     Repository,
     TASKS_RELATIVE_PATH,
     atomic_write,
     discover_repository,
-    northstar_is_enabled,
+    baloosh_is_enabled,
     repository_lock,
     status,
     working_tree_is_clean,
 )
-from northstar.protocol import (
+from baloosh.protocol import (
     admission_protocol,
     completion_protocol,
     decision_message_problems,
@@ -41,7 +41,7 @@ from northstar.protocol import (
     missing_intent_at_stop_protocol,
     terminal_withheld_protocol,
 )
-from northstar.tasks import (
+from baloosh.tasks import (
     ADMISSION_ADMITTED,
     ADMISSION_WITHHELD,
     LIFECYCLE_LIGHTWEIGHT,
@@ -64,18 +64,18 @@ def parse_hook_input(raw_input: bytes, expected_event: str) -> dict[str, Any]:
     try:
         data = json.loads(raw_input)
     except (UnicodeError, json.JSONDecodeError) as error:
-        raise NorthstarError(f"hook input is not valid JSON: {error}") from error
+        raise BalooshError(f"hook input is not valid JSON: {error}") from error
     if not isinstance(data, dict):
-        raise NorthstarError("hook input must be a JSON object")
+        raise BalooshError("hook input must be a JSON object")
     if data.get("hook_event_name") != expected_event:
-        raise NorthstarError(
+        raise BalooshError(
             f"hook input event must be {expected_event!r}, got "
             f"{data.get('hook_event_name')!r}"
         )
     for field in ("session_id", "cwd"):
         value = data.get(field)
         if not isinstance(value, str) or not value:
-            raise NorthstarError(f"hook field `{field}` must be a non-empty string")
+            raise BalooshError(f"hook field `{field}` must be a non-empty string")
     return data
 
 
@@ -83,7 +83,7 @@ def handle_hook(event: str, raw_input: bytes) -> dict[str, Any]:
     data = parse_hook_input(raw_input, event)
     discovered = discover_repository(Path(data["cwd"]))
     with repository_lock(discovered):
-        if not northstar_is_enabled(discovered):
+        if not baloosh_is_enabled(discovered):
             return {}
         repository, config = status(Path(data["cwd"]))
 
@@ -93,13 +93,13 @@ def handle_hook(event: str, raw_input: bytes) -> dict[str, Any]:
             return _handle_pre_tool(repository, data)
         if event == "Stop":
             return _handle_stop(repository, config, data)
-        raise NorthstarError(f"unsupported Northstar hook event {event!r}")
+        raise BalooshError(f"unsupported Baloosh hook event {event!r}")
 
 
 def hook_failure(
     event: str, error: Exception, raw_input: bytes | None = None
 ) -> dict[str, Any]:
-    reason = f"Northstar could not safely handle {event}: {error}"
+    reason = f"Baloosh could not safely handle {event}: {error}"
     if event == "PreToolUse":
         return {
             "hookSpecificOutput": {
@@ -117,7 +117,7 @@ def hook_failure(
         repeated = _record_hook_failure(raw_input, event=event, error=error)
     except Exception as persistence_error:
         persistence_reason = (
-            f"{reason}; Northstar also could not retain the hook failure state: "
+            f"{reason}; Baloosh also could not retain the hook failure state: "
             f"{persistence_error}"
         )
         return _terminal_warning((persistence_reason,))
@@ -133,16 +133,16 @@ def clear_hook_failure(raw_input: bytes) -> None:
     with repository_lock(repository):
         path = _hook_failure_path(repository, session_id)
         if path.is_symlink():
-            raise NorthstarError(
+            raise BalooshError(
                 f"refusing to manage symlinked hook failure state {path}"
             )
         if path.exists() and not path.is_file():
-            raise NorthstarError(f"expected a hook failure-state file at {path}")
+            raise BalooshError(f"expected a hook failure-state file at {path}")
         try:
             path.unlink(missing_ok=True)
         except OSError as error:
-            raise NorthstarError(
-                f"cannot clear Northstar hook failure state {path}: {error}"
+            raise BalooshError(
+                f"cannot clear Baloosh hook failure state {path}: {error}"
             ) from error
 
 
@@ -150,7 +150,7 @@ def _record_hook_failure(
     raw_input: bytes | None, *, event: str, error: Exception
 ) -> bool:
     if raw_input is None:
-        raise NorthstarError("the original hook input is unavailable")
+        raise BalooshError("the original hook input is unavailable")
     repository, session_id = _hook_failure_context(raw_input)
     cause = hashlib.sha256(
         (
@@ -161,36 +161,36 @@ def _record_hook_failure(
         path = _hook_failure_path(repository, session_id)
         directory = path.parent
         if directory.is_symlink():
-            raise NorthstarError(
+            raise BalooshError(
                 f"refusing to manage symlinked hook failure storage {directory}"
             )
         if directory.exists() and not directory.is_dir():
-            raise NorthstarError(f"expected a directory at {directory}")
+            raise BalooshError(f"expected a directory at {directory}")
         try:
             directory.mkdir(mode=0o700, exist_ok=True)
         except OSError as directory_error:
-            raise NorthstarError(
-                f"cannot create Northstar hook failure storage {directory}: "
+            raise BalooshError(
+                f"cannot create Baloosh hook failure storage {directory}: "
                 f"{directory_error}"
             ) from directory_error
         if path.is_symlink():
-            raise NorthstarError(
+            raise BalooshError(
                 f"refusing to manage symlinked hook failure state {path}"
             )
         if path.exists() and not path.is_file():
-            raise NorthstarError(f"expected a hook failure-state file at {path}")
+            raise BalooshError(f"expected a hook failure-state file at {path}")
 
         previous_cause: object = None
         if path.is_file():
             try:
                 previous = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, UnicodeError, json.JSONDecodeError) as read_error:
-                raise NorthstarError(
-                    f"cannot read Northstar hook failure state {path}: {read_error}"
+                raise BalooshError(
+                    f"cannot read Baloosh hook failure state {path}: {read_error}"
                 ) from read_error
             if not isinstance(previous, dict):
-                raise NorthstarError(
-                    f"Northstar hook failure state {path} must be a JSON object"
+                raise BalooshError(
+                    f"Baloosh hook failure state {path} must be a JSON object"
                 )
             previous_cause = previous.get("cause")
         if previous_cause == cause:
@@ -212,8 +212,8 @@ def _record_hook_failure(
                 mode=0o600,
             )
         except OSError as write_error:
-            raise NorthstarError(
-                f"cannot write Northstar hook failure state {path}: {write_error}"
+            raise BalooshError(
+                f"cannot write Baloosh hook failure state {path}: {write_error}"
             ) from write_error
     return False
 
@@ -222,28 +222,28 @@ def _hook_failure_context(raw_input: bytes) -> tuple[Repository, str]:
     try:
         data = json.loads(raw_input)
     except (UnicodeError, json.JSONDecodeError) as error:
-        raise NorthstarError(
+        raise BalooshError(
             f"cannot identify the failed Stop hook session from its input: {error}"
         ) from error
     if not isinstance(data, dict):
-        raise NorthstarError(
+        raise BalooshError(
             "cannot identify the failed Stop hook session from a non-object input"
         )
     session_id = data.get("session_id")
     cwd = data.get("cwd")
     if not isinstance(session_id, str) or not session_id or len(session_id) > 512:
-        raise NorthstarError(
+        raise BalooshError(
             "cannot retain the failed Stop hook without a valid session_id"
         )
     if not isinstance(cwd, str) or not cwd:
-        raise NorthstarError("cannot retain the failed Stop hook without a valid cwd")
+        raise BalooshError("cannot retain the failed Stop hook without a valid cwd")
     repository = discover_repository(Path(cwd))
     tasks_directory = repository.root / TASKS_RELATIVE_PATH
     if tasks_directory.is_symlink():
-        raise NorthstarError(f"refusing to inspect symlinked path {tasks_directory}")
+        raise BalooshError(f"refusing to inspect symlinked path {tasks_directory}")
     if not tasks_directory.is_dir():
-        raise NorthstarError(
-            f"Northstar task storage is missing at {TASKS_RELATIVE_PATH}"
+        raise BalooshError(
+            f"Baloosh task storage is missing at {TASKS_RELATIVE_PATH}"
         )
     return repository, session_id
 
@@ -259,9 +259,9 @@ def _handle_prompt(
     turn_id = data.get("turn_id")
     prompt = data.get("prompt")
     if not isinstance(turn_id, str) or not turn_id:
-        raise NorthstarError("hook field `turn_id` must be a non-empty string")
+        raise BalooshError("hook field `turn_id` must be a non-empty string")
     if not isinstance(prompt, str):
-        raise NorthstarError("hook field `prompt` must be a string")
+        raise BalooshError("hook field `prompt` must be a string")
 
     task, _created = start_or_update_task(
         repository,
@@ -316,9 +316,9 @@ def _handle_stop(
     stop_hook_active = data.get("stop_hook_active")
     proposed_message = data.get("last_assistant_message")
     if not isinstance(stop_hook_active, bool):
-        raise NorthstarError("hook field `stop_hook_active` must be a boolean")
+        raise BalooshError("hook field `stop_hook_active` must be a boolean")
     if proposed_message is not None and not isinstance(proposed_message, str):
-        raise NorthstarError(
+        raise BalooshError(
             "hook field `last_assistant_message` must be a string or null"
         )
 

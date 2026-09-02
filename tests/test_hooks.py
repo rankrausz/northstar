@@ -10,20 +10,20 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-from northstar.admission import record_agent_admission
-from northstar.cli import main
-from northstar.core import (
-    NORTHSTAR_HOOK_GROUPS,
+from baloosh.admission import record_agent_admission
+from baloosh.cli import main
+from baloosh.core import (
+    BALOOSH_HOOK_GROUPS,
     initialize,
     repository_lock,
-    set_northstar_enabled,
+    set_baloosh_enabled,
 )
-from northstar.hooks import handle_hook
-from northstar.tasks import (
+from baloosh.hooks import handle_hook
+from baloosh.tasks import (
     ADMISSION_ADMITTED,
     COMPLETED_TASKS_RELATIVE_PATH,
     LIFECYCLE_LIGHTWEIGHT,
-    NorthstarError,
+    BalooshError,
     load_active_task,
     load_lightweight_tasks,
     load_task,
@@ -55,15 +55,15 @@ class HookTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
         self.git("init", "--quiet")
-        self.git("config", "user.email", "northstar@example.test")
-        self.git("config", "user.name", "Northstar Tests")
+        self.git("config", "user.email", "baloosh@example.test")
+        self.git("config", "user.name", "Baloosh Tests")
         (self.root / "README.md").write_text("fixture\n", encoding="utf-8")
         self.git("add", "README.md")
         self.git("commit", "--quiet", "-m", "Initial commit")
-        with mock.patch("northstar.core._verify_codex"):
+        with mock.patch("baloosh.core._verify_codex"):
             initialize(self.root)
-        self.git("add", ".codex/hooks.json", ".northstar/config.json")
-        self.git("commit", "--quiet", "-m", "Initialize Northstar")
+        self.git("add", ".codex/hooks.json", ".baloosh/config.json")
+        self.git("commit", "--quiet", "-m", "Initialize Baloosh")
 
     def git(self, *arguments: str) -> subprocess.CompletedProcess[str]:
         return subprocess.run(
@@ -91,7 +91,7 @@ class HookTests(unittest.TestCase):
         stderr = io.StringIO()
         stdin = io.TextIOWrapper(io.BytesIO(payload), encoding="utf-8")
         with (
-            mock.patch("northstar.cli.sys.stdin", stdin),
+            mock.patch("baloosh.cli.sys.stdin", stdin),
             redirect_stdout(stdout),
             redirect_stderr(stderr),
         ):
@@ -185,10 +185,10 @@ class HookTests(unittest.TestCase):
         context = output["hookSpecificOutput"]["additionalContext"]
         self.assertIn("lightweight session", context)
         self.assertIn("Investigate freely", context)
-        self.assertIn("northstar task intent --session-id session-1", context)
+        self.assertIn("baloosh task intent --session-id session-1", context)
         for field in self.intent():
             self.assertIn(field, context)
-        self.assertNotIn("northstar decision open", context)
+        self.assertNotIn("baloosh decision open", context)
         self.assertNotIn("admission", context)
         self.assertNotIn("commit", context)
         self.assertNotIn("handoff", context)
@@ -224,12 +224,12 @@ class HookTests(unittest.TestCase):
         self.assertIn("lightweight session", output["hookSpecificOutput"]["additionalContext"])
         healthy = load_task(repository, "healthy-session")
         self.assertEqual(healthy.original_prompt, "What should happen next?")
-        with self.assertRaisesRegex(NorthstarError, "malformed task state"):
+        with self.assertRaisesRegex(BalooshError, "malformed task state"):
             load_task(repository, "damaged-session")
 
     def test_disabled_hooks_are_noops_for_every_event(self) -> None:
         repository = initialize_repository(self.root)
-        set_northstar_enabled(repository, enabled=False)
+        set_baloosh_enabled(repository, enabled=False)
 
         prompt = handle_hook(
             "UserPromptSubmit",
@@ -264,7 +264,7 @@ class HookTests(unittest.TestCase):
         with repository_lock(repository):
             process.start()
             self.assertTrue(started.get(timeout=2))
-            set_northstar_enabled(repository, enabled=False)
+            set_baloosh_enabled(repository, enabled=False)
 
         process.join(10)
         self.assertFalse(process.is_alive())
@@ -371,7 +371,7 @@ class HookTests(unittest.TestCase):
         )
 
         self.assertEqual(repaired["decision"], "block")
-        self.assertIn("northstar_admission_packet", repaired["reason"])
+        self.assertIn("baloosh_admission_packet", repaired["reason"])
         refreshed = load_task(repository, "session-1")
         self.assertIsNone(refreshed.admission)
         self.assertEqual(refreshed.stop_blocker.kind, "missing_admission_record")
@@ -579,7 +579,7 @@ class HookTests(unittest.TestCase):
 
         self.assertEqual(invalid["decision"], "block")
         self.assertEqual(repaired["decision"], "block")
-        self.assertIn("northstar_admission_packet", repaired["reason"])
+        self.assertIn("baloosh_admission_packet", repaired["reason"])
         self.assertNotIn("systemMessage", repaired)
 
     def test_edit_is_denied_until_intent_is_current_then_allowed(self) -> None:
@@ -640,7 +640,7 @@ class HookTests(unittest.TestCase):
         )
 
     def test_investigation_tools_are_not_matched_by_edit_gate(self) -> None:
-        group = NORTHSTAR_HOOK_GROUPS["PreToolUse"]
+        group = BALOOSH_HOOK_GROUPS["PreToolUse"]
 
         self.assertEqual(group["matcher"], "Edit|Write")
         self.assertNotIn("Bash", group["matcher"])
@@ -884,7 +884,7 @@ class HookTests(unittest.TestCase):
             "Cancel only the selected occurrence.",
         )
         context = output["hookSpecificOutput"]["additionalContext"]
-        self.assertIn("northstar decision resolve --session-id session-1", context)
+        self.assertIn("baloosh decision resolve --session-id session-1", context)
         self.assertNotIn("user-visible behavior", context)
         self.assertNotIn("admission", context)
         self.assertNotIn("completion", context)
@@ -952,7 +952,7 @@ class HookTests(unittest.TestCase):
             "session-1",
         )
         self.assertEqual(
-            list((self.root / ".northstar/tasks").glob("*.json")),
+            list((self.root / ".baloosh/tasks").glob("*.json")),
             [task_path(repository, active.session_id)],
         )
         self.assertEqual(
@@ -975,10 +975,10 @@ class HookTests(unittest.TestCase):
 
         with (
             mock.patch(
-                "northstar.task_store.atomic_write",
+                "baloosh.task_store.atomic_write",
                 side_effect=OSError("simulated write failure"),
             ),
-            self.assertRaisesRegex(NorthstarError, "cannot write"),
+            self.assertRaisesRegex(BalooshError, "cannot write"),
         ):
             record_intent(repository, session_id="session-2", data=self.intent())
 
@@ -1022,7 +1022,7 @@ class HookTests(unittest.TestCase):
                 prompt="Implement the next slice",
             ),
         )
-        with self.assertRaisesRegex(NorthstarError, "admission is stale"):
+        with self.assertRaisesRegex(BalooshError, "admission is stale"):
             record_intent(
                 initialize_repository(self.root),
                 session_id="session-2",
@@ -1052,7 +1052,7 @@ class HookTests(unittest.TestCase):
                 prompt="Implement the next slice",
             ),
         )
-        with self.assertRaisesRegex(NorthstarError, "working tree is dirty"):
+        with self.assertRaisesRegex(BalooshError, "working tree is dirty"):
             record_intent(
                 initialize_repository(self.root),
                 session_id="session-2",
@@ -1129,7 +1129,7 @@ class HookTests(unittest.TestCase):
             last_assistant_message=self.completion_handoff(),
         )
         with mock.patch(
-            "northstar.cli.handle_hook", side_effect=ValueError("unexpected failure")
+            "baloosh.cli.handle_hook", side_effect=ValueError("unexpected failure")
         ):
             first_code, first, first_stderr = self.run_hook_cli(
                 "Stop", stop_payload
@@ -1155,7 +1155,7 @@ class HookTests(unittest.TestCase):
 
 
 def initialize_repository(root: Path):
-    from northstar.core import status
+    from baloosh.core import status
 
     return status(root)[0]
 

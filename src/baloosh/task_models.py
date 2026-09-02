@@ -1,4 +1,4 @@
-"""Current in-memory task-state model for Northstar V0."""
+"""Current in-memory task-state model for Baloosh V0."""
 
 from __future__ import annotations
 

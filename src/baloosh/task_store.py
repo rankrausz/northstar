@@ -7,17 +7,17 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from northstar.core import (
+from baloosh.core import (
     TASKS_RELATIVE_PATH,
-    NorthstarError,
+    BalooshError,
     Repository,
     _json_bytes,
     _load_json_object,
     atomic_write,
     locked_repository_operation,
 )
-from northstar.task_codec import decode_task, encode_task
-from northstar.task_models import (
+from baloosh.task_codec import decode_task, encode_task
+from baloosh.task_models import (
     ADMISSION_ADMITTED,
     LIFECYCLE_IMPLEMENTATION,
     LIFECYCLE_LIGHTWEIGHT,
@@ -49,12 +49,12 @@ def load_task(repository: Repository, session_id: str) -> Task:
     path = task_path(repository, session_id)
     _validate_task_file(path)
     if not path.is_file():
-        raise NorthstarError(
-            f"no Northstar task exists for Codex session {session_id!r}"
+        raise BalooshError(
+            f"no Baloosh task exists for Codex session {session_id!r}"
         )
-    task = decode_task(_load_json_object(path, "Northstar task state"), path)
+    task = decode_task(_load_json_object(path, "Baloosh task state"), path)
     if task.session_id != session_id:
-        raise NorthstarError(f"task state at {path} belongs to a different session")
+        raise BalooshError(f"task state at {path} belongs to a different session")
     return task
 
 
@@ -62,7 +62,7 @@ def load_task(repository: Repository, session_id: str) -> Task:
 def load_tasks(repository: Repository) -> tuple[Task, ...]:
     inspection = inspect_tasks(repository)
     if inspection.malformed:
-        raise NorthstarError(inspection.malformed[0].error)
+        raise BalooshError(inspection.malformed[0].error)
     return inspection.tasks
 
 
@@ -76,9 +76,9 @@ def inspect_tasks(repository: Repository) -> TaskInspection:
         try:
             _validate_task_file(path)
             tasks.append(
-                decode_task(_load_json_object(path, "Northstar task state"), path)
+                decode_task(_load_json_object(path, "Baloosh task state"), path)
             )
-        except NorthstarError as error:
+        except BalooshError as error:
             session_id, lifecycle = _declared_task_identity(path)
             malformed.append(
                 MalformedTaskRecord(
@@ -100,15 +100,15 @@ def load_active_task(repository: Repository) -> Task | None:
         if record.declared_lifecycle != LIFECYCLE_LIGHTWEIGHT
     )
     if unsafe:
-        raise NorthstarError(unsafe[0].error)
+        raise BalooshError(unsafe[0].error)
     tasks = tuple(
         task
         for task in inspection.tasks
         if task.lifecycle == LIFECYCLE_IMPLEMENTATION
     )
     if len(tasks) > 1:
-        raise NorthstarError(
-            "multiple implementation tasks exist; Northstar supports one active "
+        raise BalooshError(
+            "multiple implementation tasks exist; Baloosh supports one active "
             "implementation task per working tree"
         )
     return tasks[0] if tasks else None
@@ -130,8 +130,8 @@ def write_task(repository: Repository, task: Task) -> None:
     try:
         atomic_write(path, _json_bytes(encode_task(task)), mode=0o600)
     except OSError as error:
-        raise NorthstarError(
-            f"cannot write Northstar task state {path}: {error}"
+        raise BalooshError(
+            f"cannot write Baloosh task state {path}: {error}"
         ) from error
 
 
@@ -141,9 +141,9 @@ def archive_completed_task(repository: Repository, *, session_id: str) -> Path:
 
     task = load_task(repository, session_id)
     if task.lifecycle != LIFECYCLE_IMPLEMENTATION:
-        raise NorthstarError("cannot archive a lightweight session as completed")
+        raise BalooshError("cannot archive a lightweight session as completed")
     if task.admission is None or task.admission.status != ADMISSION_ADMITTED:
-        raise NorthstarError("cannot archive a task without an admitted completion")
+        raise BalooshError("cannot archive a task without an admitted completion")
     return _archive_task(
         repository,
         session_id=session_id,
@@ -155,13 +155,13 @@ def archive_completed_task(repository: Repository, *, session_id: str) -> Path:
 
 @locked_repository_operation
 def archive_bypassed_task(repository: Repository, *, session_id: str) -> Path:
-    """Retire session state that crossed a disabled Northstar interval."""
+    """Retire session state that crossed a disabled Baloosh interval."""
 
     source = task_path(repository, session_id)
     _validate_task_file(source)
     if not source.is_file():
-        raise NorthstarError(
-            f"no Northstar task exists for Codex session {session_id!r}"
+        raise BalooshError(
+            f"no Baloosh task exists for Codex session {session_id!r}"
         )
     return _archive_task(
         repository,
@@ -195,7 +195,7 @@ def restore_archived_task(source: Path, destination: Path) -> None:
         os.replace(destination, source)
         _sync_directories(source.parent, destination.parent)
     except OSError as error:
-        raise NorthstarError(
+        raise BalooshError(
             "intent promotion failed and the previous active task could not be "
             f"restored from {destination}: {error}"
         ) from error
@@ -235,16 +235,16 @@ def _archive_path(
 ) -> Path:
     _validate_task_file(source)
     if not source.is_file():
-        raise NorthstarError(f"cannot archive missing task state {source}")
+        raise BalooshError(f"cannot archive missing task state {source}")
     directory = repository.root / relative_directory
     if directory.is_symlink():
-        raise NorthstarError(f"refusing to manage symlinked path {directory}")
+        raise BalooshError(f"refusing to manage symlinked path {directory}")
     if directory.exists() and not directory.is_dir():
-        raise NorthstarError(f"expected a directory at {directory}")
+        raise BalooshError(f"expected a directory at {directory}")
     try:
         directory.mkdir(mode=0o700, exist_ok=True)
     except OSError as error:
-        raise NorthstarError(f"cannot create {label} task storage {directory}: {error}") from error
+        raise BalooshError(f"cannot create {label} task storage {directory}: {error}") from error
 
     destination = directory / source.name
     if collision_suffix:
@@ -253,7 +253,7 @@ def _archive_path(
             destination = directory / f"{source.stem}.{suffix}{source.suffix}"
             suffix += 1
     elif destination.exists():
-        raise NorthstarError(
+        raise BalooshError(
             f"completed task state already exists at {destination}"
         )
     _validate_task_file(destination)
@@ -261,7 +261,7 @@ def _archive_path(
         os.replace(source, destination)
         _sync_directories(source.parent, destination.parent)
     except OSError as error:
-        raise NorthstarError(
+        raise BalooshError(
             f"cannot archive {label} task state {source}: {error}"
         ) from error
     return destination
@@ -270,17 +270,17 @@ def _archive_path(
 def _task_paths(repository: Repository) -> tuple[Path, ...]:
     directory = repository.root / TASKS_RELATIVE_PATH
     if directory.is_symlink():
-        raise NorthstarError(f"refusing to inspect symlinked path {directory}")
+        raise BalooshError(f"refusing to inspect symlinked path {directory}")
     try:
         return tuple(sorted(directory.glob("*.json")))
     except OSError as error:
-        raise NorthstarError(f"cannot inspect Northstar task storage: {error}") from error
+        raise BalooshError(f"cannot inspect Baloosh task storage: {error}") from error
 
 
 def _declared_task_identity(path: Path) -> tuple[str | None, str | None]:
     try:
-        data = _load_json_object(path, "Northstar task state")
-    except NorthstarError:
+        data = _load_json_object(path, "Baloosh task state")
+    except BalooshError:
         return None, None
     session_id = data.get("session_id")
     lifecycle = data.get("lifecycle")
@@ -301,13 +301,13 @@ def _sync_directories(*directories: Path) -> None:
 
 def _validate_identifier(value: object, label: str) -> None:
     if not isinstance(value, str) or not value or len(value) > 512:
-        raise NorthstarError(
+        raise BalooshError(
             f"{label} must be a non-empty string of at most 512 characters"
         )
 
 
 def _validate_task_file(path: Path) -> None:
     if path.is_symlink():
-        raise NorthstarError(f"refusing to manage symlinked task state {path}")
+        raise BalooshError(f"refusing to manage symlinked task state {path}")
     if path.exists() and not path.is_file():
-        raise NorthstarError(f"expected a task-state file at {path}")
+        raise BalooshError(f"expected a task-state file at {path}")

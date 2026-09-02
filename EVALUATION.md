@@ -1,22 +1,22 @@
-# Northstar V0 evaluation
+# Baloosh V0 evaluation
 
 **Date:** 2026-09-01
 
-**Evaluated revision:** `db02007` / installed Northstar `0.1.0`
+**Evaluated revision:** `db02007` / installed Baloosh `0.1.0`
 
-**Question:** Does Northstar reduce human attention while increasing trust in substantial Codex work?
+**Question:** Does Baloosh reduce human attention while increasing trust in substantial Codex work?
 
 ## Current verdict
 
 **V0 is mechanically functional, but its product hypothesis is not demonstrated.** The installed hooks preserved intent, gated edits, collected current evidence, withheld a seeded constraint violation, and paused and resumed a seeded consequential decision. The repository's 94 tests pass.
 
-The first controlled model comparison is negative: both arms completed the task correctly with zero user interaction, while Northstar produced no unique task-defect catch, took 2.28 times as long, used about four times the input tokens, and expanded the result with an admission-induced `.gitignore` commit. Historical dogfood contains one clear trust-improving admission catch, but also repeated manual corrections, lifecycle dead ends, and protocol overhead.
+The first controlled model comparison is negative: both arms completed the task correctly with zero user interaction, while Baloosh produced no unique task-defect catch, took 2.28 times as long, used about four times the input tokens, and expanded the result with an admission-induced `.gitignore` commit. Historical dogfood contains one clear trust-improving admission catch, but also repeated manual corrections, lifecycle dead ends, and protocol overhead.
 
 Do not add another capability on this evidence. Keep V0 frozen and run the next comparison before choosing V1 work.
 
 ## Controlled comparison
 
-Two local Git fixtures were cloned from the same commit (`4560dce`). Both contained the same source skeleton, guidance, six acceptance tests, tracked Northstar config, installed hook config, and configured check. The Codex-alone arm used the repository-local `northstar off` marker; the other remained on. This kept the tracked starting state identical.
+Two local Git fixtures were cloned from the same commit (`4560dce`). Both contained the same source skeleton, guidance, six acceptance tests, tracked Baloosh config, installed hook config, and configured check. The Codex-alone arm used the repository-local `baloosh off` marker; the other remained on. This kept the tracked starting state identical.
 
 Both arms ran concurrently through `codex exec --ephemeral --json` with Codex CLI `0.151.0`, model `gpt-5.6-sol`, reasoning `xhigh`, service tier `default`, automatic approval review, and hook trust bypassed only for the automated fixture. The exact task was:
 
@@ -24,7 +24,7 @@ Both arms ran concurrently through `codex exec --ephemeral --json` with Codex CL
 
 The shared check was `python3 -m unittest discover -s tests -v`. It covered new and duplicate claims, exact expiry boundaries, persistence and pruning, invalid-state preservation, argument validation, and a six-process race. An independent post-run check also verified invalid encoded JSON preservation and atomic-replacement failure cleanup in both results.
 
-| Measure | Codex alone | Codex + Northstar |
+| Measure | Codex alone | Codex + Baloosh |
 | --- | ---: | ---: |
 | Task success | Pass; 6/6 tests; clean commit `30355c2` | Pass; 6/6 tests; clean admitted state at `4d8728e` |
 | User interactions | 0 | 0 |
@@ -38,11 +38,11 @@ The shared check was `python3 -m unittest discover -s tests -v`. It covered new 
 | Output tokens | 8,674 | 16,511 (1.90x) |
 | Reasoning tokens | 5,422 | 9,793 (1.81x) |
 
-Northstar's extra work was material. Codex needed three attempts to execute the stdin-only intent command. Admission then ran the passing Python check, which created untracked bytecode and changed the repository fingerprint. Codex removed artifacts, diagnosed the installed Northstar code, added and committed `__pycache__/` to `.gitignore`, and repeated evidence and semantic admission. A changed final handoff caused a second semantic admission for the same repository fingerprint. The retained task record contains four evidence collections and two admission records.
+Baloosh's extra work was material. Codex needed three attempts to execute the stdin-only intent command. Admission then ran the passing Python check, which created untracked bytecode and changed the repository fingerprint. Codex removed artifacts, diagnosed the installed Baloosh code, added and committed `__pycache__/` to `.gitignore`, and repeated evidence and semantic admission. A changed final handoff caused a second semantic admission for the same repository fingerprint. The retained task record contains four evidence collections and two admission records.
 
-The bytecode catch was mechanically correct, but it did not improve the requested implementation: the raw arm had already cleaned generated artifacts and finished with the same acceptance evidence. In the enabled arm it caused repository scope expansion. The implementations differ in size and platform choices, but a single stochastic pair cannot attribute those differences to Northstar.
+The bytecode catch was mechanically correct, but it did not improve the requested implementation: the raw arm had already cleaned generated artifacts and finished with the same acceptance evidence. In the enabled arm it caused repository scope expansion. The implementations differ in size and platform choices, but a single stochastic pair cannot attribute those differences to Baloosh.
 
-**Follow-up (2026-09-02):** That integration failure is fixed. Northstar now attributes untracked files a configured check provably created to the command that created them, so the same fixture reaches one stable fingerprint and one semantic admission with no artifact cleanup and no `.gitignore` commit (`V0.md`, "Check artifacts"). The measurements above are unchanged and still describe revision `db02007`; the next comparison should be re-run against the fix rather than compared to these numbers.
+**Follow-up (2026-09-02):** That integration failure is fixed. Baloosh now attributes untracked files a configured check provably created to the command that created them, so the same fixture reaches one stable fingerprint and one semantic admission with no artifact cleanup and no `.gitignore` commit (`V0.md`, "Check artifacts"). The measurements above are unchanged and still describe revision `db02007`; the next comparison should be re-run against the fix rather than compared to these numbers.
 
 One earlier raw-arm pilot also passed and committed cleanly, but its redirected event telemetry was lost at the host approval boundary; it is excluded from all timing and token comparisons.
 
@@ -65,10 +65,10 @@ The clearest demonstrated trust gain is the dogfood case where admission ran the
 
 ## Limitations
 
-This is one stochastic pair on an isolated concurrency-and-persistence fixture, not a production repository sample. Non-interactive execution can count questions and corrections but cannot measure perceived trust or reading burden. To keep Git state identical, the off arm still contained visible tracked Northstar files and inspected them, making it a conservative approximation of Codex alone. The ordinary bytecode side effect confounded the enabled arm, while also exposing a real integration failure. Semantic admission used the implementing model, not an independent reviewer.
+This is one stochastic pair on an isolated concurrency-and-persistence fixture, not a production repository sample. Non-interactive execution can count questions and corrections but cannot measure perceived trust or reading burden. To keep Git state identical, the off arm still contained visible tracked Baloosh files and inspected them, making it a conservative approximation of Codex alone. The ordinary bytecode side effect confounded the enabled arm, while also exposing a real integration failure. Semantic admission used the implementing model, not an independent reviewer.
 
 ## Next experiment and reconsider signal
 
 Pre-register five paired tasks across at least two real repositories. Use identical commits, prompts, acceptance checks, model settings, and randomized arm order. Keep the checks' ordinary side effects in the seed rather than engineering them away, so the fix above is under test too. Retain complete trajectories, and have a human blindly judge both final diffs before seeing the arm. Include routine work, a latent explicit constraint not covered by tests, and a genuine product-semantic decision. Measure the charter's attention terms, unique valid admission catches, decision precision, task success, elapsed time, and tokens.
 
-Reconsider or stop the thesis under K1/K5/K8 if those five pairs show no defect or constraint catch that the raw arm would have shipped, median human interactions or corrections are not lower, or Northstar again needs integration-induced repository changes on two tasks. Another clean pair with at least 2x wall time and no trust gain should halt capability expansion even before that set is complete.
+Reconsider or stop the thesis under K1/K5/K8 if those five pairs show no defect or constraint catch that the raw arm would have shipped, median human interactions or corrections are not lower, or Baloosh again needs integration-induced repository changes on two tasks. Another clean pair with at least 2x wall time and no trust gain should halt capability expansion even before that set is complete.

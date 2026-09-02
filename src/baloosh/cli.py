@@ -1,4 +1,4 @@
-"""Command-line interface for Northstar."""
+"""Command-line interface for Baloosh."""
 
 from __future__ import annotations
 
@@ -8,24 +8,24 @@ import sys
 from pathlib import Path
 from typing import Sequence
 
-from northstar import __version__
-from northstar.admission import record_agent_admission, snapshot_repository
-from northstar.core import (
+from baloosh import __version__
+from baloosh.admission import record_agent_admission, snapshot_repository
+from baloosh.core import (
     Config,
-    NORTHSTAR_HOOK_GROUPS,
-    NorthstarError,
+    BALOOSH_HOOK_GROUPS,
+    BalooshError,
     Repository,
     format_checks,
     initialize,
-    northstar_is_enabled,
+    baloosh_is_enabled,
     locked_repository_operation,
     repository_lock,
-    set_northstar_enabled,
+    set_baloosh_enabled,
     status,
 )
-from northstar.hooks import clear_hook_failure, handle_hook, hook_failure
-from northstar.protocol import promotion_protocol, render_decision_message
-from northstar.tasks import (
+from baloosh.hooks import clear_hook_failure, handle_hook, hook_failure
+from baloosh.protocol import promotion_protocol, render_decision_message
+from baloosh.tasks import (
     ADMISSION_ADMITTED,
     CHECK_NOT_VERIFIED,
     LIFECYCLE_IMPLEMENTATION,
@@ -47,17 +47,17 @@ from northstar.tasks import (
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="northstar")
+    parser = argparse.ArgumentParser(prog="baloosh")
     parser.add_argument("--version", action="version", version=__version__)
     subparsers = parser.add_subparsers(dest="command", required=True)
 
-    subparsers.add_parser("init", help="initialize Northstar in this repository")
-    subparsers.add_parser("on", help="enable Northstar for this repository")
-    subparsers.add_parser("off", help="disable Northstar for this repository")
-    subparsers.add_parser("status", help="show Northstar's repository status")
+    subparsers.add_parser("init", help="initialize Baloosh in this repository")
+    subparsers.add_parser("on", help="enable Baloosh for this repository")
+    subparsers.add_parser("off", help="disable Baloosh for this repository")
+    subparsers.add_parser("status", help="show Baloosh's repository status")
 
     task_parser = subparsers.add_parser(
-        "task", help="manage the current Northstar task"
+        "task", help="manage the current Baloosh task"
     )
     task_subparsers = task_parser.add_subparsers(
         dest="task_command", required=True
@@ -96,7 +96,7 @@ def build_parser() -> argparse.ArgumentParser:
     hook_parser = subparsers.add_parser(
         "hook", help="run an internal Codex lifecycle hook"
     )
-    hook_parser.add_argument("event", choices=tuple(NORTHSTAR_HOOK_GROUPS))
+    hook_parser.add_argument("event", choices=tuple(BALOOSH_HOOK_GROUPS))
     return parser
 
 
@@ -126,11 +126,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             return _admission_record(arguments.session_id)
         if arguments.command == "hook":
             return _hook(arguments.event)
-    except NorthstarError as error:
-        print(f"northstar: error: {error}", file=sys.stderr)
+    except BalooshError as error:
+        print(f"baloosh: error: {error}", file=sys.stderr)
         return 1
     except OSError as error:
-        print(f"northstar: error: filesystem operation failed: {error}", file=sys.stderr)
+        print(f"baloosh: error: filesystem operation failed: {error}", file=sys.stderr)
         return 1
     parser.error(f"unsupported command: {arguments.command}")
     return 2
@@ -139,12 +139,12 @@ def main(argv: Sequence[str] | None = None) -> int:
 def _init() -> int:
     result = initialize(Path.cwd())
     if result.changed:
-        print(f"Initialized Northstar in {result.root}.")
+        print(f"Initialized Baloosh in {result.root}.")
         print("Changed:")
         for path in result.changed_paths:
             print(f"  {path}")
     else:
-        print(f"Northstar is already initialized in {result.root}.")
+        print(f"Baloosh is already initialized in {result.root}.")
 
     checks = format_checks(result.config)
     if checks:
@@ -166,7 +166,7 @@ def _status() -> int:
 def _render_status(repository: Repository, config: Config) -> int:
     print(f"Repository: {repository.root}")
     print(f"Configuration: version {config.version}")
-    enabled = northstar_is_enabled(repository)
+    enabled = baloosh_is_enabled(repository)
     print(f"Mode: {'on' if enabled else 'off'}")
     inspection = inspect_tasks(repository)
     implementation_tasks = tuple(
@@ -175,8 +175,8 @@ def _render_status(repository: Repository, config: Config) -> int:
         if candidate.lifecycle == LIFECYCLE_IMPLEMENTATION
     )
     if len(implementation_tasks) > 1:
-        raise NorthstarError(
-            "multiple implementation tasks exist; Northstar supports one active "
+        raise BalooshError(
+            "multiple implementation tasks exist; Baloosh supports one active "
             "implementation task per working tree"
         )
     task = implementation_tasks[0] if implementation_tasks else None
@@ -188,7 +188,7 @@ def _render_status(repository: Repository, config: Config) -> int:
     if task is None:
         print("Task: not started")
     else:
-        print(f"Task: {'active' if enabled else 'suspended (Northstar is off)'}")
+        print(f"Task: {'active' if enabled else 'suspended (Baloosh is off)'}")
         print(f"Session: {task.session_id}")
         current = snapshot_repository(
             repository, task.starting_commit, check_artifacts=task.check_artifacts
@@ -314,12 +314,12 @@ def _set_mode(*, enabled: bool) -> int:
     changed, archived_sessions = _transition_mode(repository, enabled=enabled)
     if not changed:
         print(
-            f"Northstar is already {'on' if enabled else 'off'} "
+            f"Baloosh is already {'on' if enabled else 'off'} "
             f"in {repository.root}."
         )
         return 0
 
-    print(f"Northstar is now {'on' if enabled else 'off'} in {repository.root}.")
+    print(f"Baloosh is now {'on' if enabled else 'off'} in {repository.root}.")
     if enabled:
         if archived_sessions:
             print(
@@ -328,9 +328,9 @@ def _set_mode(*, enabled: bool) -> int:
                 "the next Codex prompt starts with fresh assurance."
             )
         else:
-            print("New Codex prompts will use Northstar assurance.")
+            print("New Codex prompts will use Baloosh assurance.")
     else:
-        print("Codex hooks will bypass Northstar until you run `northstar on`.")
+        print("Codex hooks will bypass Baloosh until you run `baloosh on`.")
     return 0
 
 
@@ -338,12 +338,12 @@ def _set_mode(*, enabled: bool) -> int:
 def _transition_mode(
     repository: Repository, *, enabled: bool
 ) -> tuple[bool, tuple[str, ...]]:
-    if northstar_is_enabled(repository) == enabled:
+    if baloosh_is_enabled(repository) == enabled:
         return False, ()
     archived_sessions = (
         archive_all_bypassed_tasks(repository) if enabled else ()
     )
-    set_northstar_enabled(repository, enabled=enabled)
+    set_baloosh_enabled(repository, enabled=enabled)
     return True, archived_sessions
 
 
@@ -351,9 +351,9 @@ def _task_intent(session_id: str) -> int:
     try:
         data = json.load(sys.stdin)
     except (UnicodeError, json.JSONDecodeError) as error:
-        raise NorthstarError(f"intent input is not valid JSON: {error}") from error
+        raise BalooshError(f"intent input is not valid JSON: {error}") from error
     if not isinstance(data, dict):
-        raise NorthstarError("intent input must be a JSON object")
+        raise BalooshError("intent input must be a JSON object")
     repository, _ = status(Path.cwd())
     with repository_lock(repository):
         _require_enabled(repository)
@@ -364,7 +364,7 @@ def _task_intent(session_id: str) -> int:
             repository, session_id=session_id, data=data
         )
     action = "Recorded" if changed else "Intent already current for"
-    print(f"{action} Northstar task {task.session_id}.")
+    print(f"{action} Baloosh task {task.session_id}.")
     if was_lightweight:
         print()
         print(promotion_protocol(task.session_id))
@@ -381,9 +381,9 @@ def _decision_open(session_id: str) -> int:
         )
     decision = task.pending_decision
     if decision is None:
-        raise NorthstarError("Decision Packet was not persisted")
+        raise BalooshError("Decision Packet was not persisted")
     action = "Registered" if changed else "Decision Packet already pending for"
-    print(f"{action} Northstar task {task.session_id}.")
+    print(f"{action} Baloosh task {task.session_id}.")
     print()
     print(render_decision_message(decision.packet))
     return 0
@@ -398,7 +398,7 @@ def _decision_resolve(session_id: str) -> int:
             repository, session_id=session_id, data=data
         )
     action = "Recorded" if changed else "Decision resolution already current for"
-    print(f"{action} Northstar task {task.session_id}.")
+    print(f"{action} Baloosh task {task.session_id}.")
     return 0
 
 
@@ -406,9 +406,9 @@ def _read_json_input(label: str) -> dict[str, object]:
     try:
         data = json.load(sys.stdin)
     except (UnicodeError, json.JSONDecodeError) as error:
-        raise NorthstarError(f"{label} input is not valid JSON: {error}") from error
+        raise BalooshError(f"{label} input is not valid JSON: {error}") from error
     if not isinstance(data, dict):
-        raise NorthstarError(f"{label} input must be a JSON object")
+        raise BalooshError(f"{label} input must be a JSON object")
     return data
 
 
@@ -416,9 +416,9 @@ def _admission_record(session_id: str) -> int:
     try:
         data = json.load(sys.stdin)
     except (UnicodeError, json.JSONDecodeError) as error:
-        raise NorthstarError(f"admission input is not valid JSON: {error}") from error
+        raise BalooshError(f"admission input is not valid JSON: {error}") from error
     if not isinstance(data, dict):
-        raise NorthstarError("admission input must be a JSON object")
+        raise BalooshError("admission input must be a JSON object")
     repository, _ = status(Path.cwd())
     with repository_lock(repository):
         _require_enabled(repository)
@@ -427,7 +427,7 @@ def _admission_record(session_id: str) -> int:
         )
     admission = task.admission
     if admission is None:
-        raise NorthstarError("admission result was not persisted")
+        raise BalooshError("admission result was not persisted")
     print(
         f"Recorded {admission.status} admission for fingerprint "
         f"{admission.fingerprint}."
@@ -436,9 +436,9 @@ def _admission_record(session_id: str) -> int:
 
 
 def _require_enabled(repository: Repository) -> None:
-    if not northstar_is_enabled(repository):
-        raise NorthstarError(
-            "Northstar is off in this repository; run `northstar on` before "
+    if not baloosh_is_enabled(repository):
+        raise BalooshError(
+            "Baloosh is off in this repository; run `baloosh on` before "
             "recording managed task state"
         )
 

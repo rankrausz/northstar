@@ -9,13 +9,13 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
-from northstar.admission import (
+from baloosh.admission import (
     collect_evidence,
     mark_review_requested,
 )
-from northstar.cli import main
-from northstar.core import CONFIG_RELATIVE_PATH, Config, initialize, status
-from northstar.tasks import (
+from baloosh.cli import main
+from baloosh.core import CONFIG_RELATIVE_PATH, Config, initialize, status
+from baloosh.tasks import (
     BYPASSED_TASKS_RELATIVE_PATH,
     load_active_task,
     load_lightweight_tasks,
@@ -32,8 +32,8 @@ class CliTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
         self.git("init", "--quiet")
-        self.git("config", "user.email", "northstar@example.test")
-        self.git("config", "user.name", "Northstar Tests")
+        self.git("config", "user.email", "baloosh@example.test")
+        self.git("config", "user.name", "Baloosh Tests")
         (self.root / "README.md").write_text("fixture\n", encoding="utf-8")
         self.git("add", "README.md")
         self.git("commit", "--quiet", "-m", "Initial commit")
@@ -50,14 +50,14 @@ class CliTests(unittest.TestCase):
     def test_init_and_status_output(self) -> None:
         output = io.StringIO()
         with (
-            mock.patch("northstar.cli.Path.cwd", return_value=self.root),
-            mock.patch("northstar.core._verify_codex"),
+            mock.patch("baloosh.cli.Path.cwd", return_value=self.root),
+            mock.patch("baloosh.core._verify_codex"),
             redirect_stdout(output),
         ):
             exit_code = main(["init"])
 
         self.assertEqual(exit_code, 0)
-        self.assertIn("Initialized Northstar", output.getvalue())
+        self.assertIn("Initialized Baloosh", output.getvalue())
         self.assertIn("Verification checks: none configured.", output.getvalue())
         self.assertIn("run /hooks", output.getvalue())
 
@@ -77,7 +77,7 @@ class CliTests(unittest.TestCase):
         )
         output = io.StringIO()
         with (
-            mock.patch("northstar.cli.Path.cwd", return_value=self.root),
+            mock.patch("baloosh.cli.Path.cwd", return_value=self.root),
             redirect_stdout(output),
         ):
             exit_code = main(["status"])
@@ -89,23 +89,23 @@ class CliTests(unittest.TestCase):
     def test_expected_error_is_concise(self) -> None:
         errors = io.StringIO()
         with (
-            mock.patch("northstar.cli.Path.cwd", return_value=self.root),
+            mock.patch("baloosh.cli.Path.cwd", return_value=self.root),
             redirect_stderr(errors),
         ):
             exit_code = main(["status"])
 
         self.assertEqual(exit_code, 1)
-        self.assertIn("northstar: error:", errors.getvalue())
+        self.assertIn("baloosh: error:", errors.getvalue())
         self.assertIn("not initialized", errors.getvalue())
         self.assertNotIn("Traceback", errors.getvalue())
 
     def test_second_init_reports_already_initialized(self) -> None:
-        with mock.patch("northstar.core._verify_codex"):
+        with mock.patch("baloosh.core._verify_codex"):
             initialize(self.root)
         output = io.StringIO()
         with (
-            mock.patch("northstar.cli.Path.cwd", return_value=self.root),
-            mock.patch("northstar.core._verify_codex"),
+            mock.patch("baloosh.cli.Path.cwd", return_value=self.root),
+            mock.patch("baloosh.core._verify_codex"),
             redirect_stdout(output),
         ):
             exit_code = main(["init"])
@@ -114,10 +114,10 @@ class CliTests(unittest.TestCase):
         self.assertIn("already initialized", output.getvalue())
 
     def test_records_intent_and_status_shows_active_task(self) -> None:
-        with mock.patch("northstar.core._verify_codex"):
+        with mock.patch("baloosh.core._verify_codex"):
             initialize(self.root)
-        self.git("add", ".codex/hooks.json", ".northstar/config.json")
-        self.git("commit", "--quiet", "-m", "Initialize Northstar")
+        self.git("add", ".codex/hooks.json", ".baloosh/config.json")
+        self.git("commit", "--quiet", "-m", "Initialize Baloosh")
         repository, _ = status(self.root)
         start_or_update_task(
             repository,
@@ -133,8 +133,8 @@ class CliTests(unittest.TestCase):
         }
         output = io.StringIO()
         with (
-            mock.patch("northstar.cli.Path.cwd", return_value=self.root),
-            mock.patch("northstar.cli.sys.stdin", io.StringIO(json.dumps(intent))),
+            mock.patch("baloosh.cli.Path.cwd", return_value=self.root),
+            mock.patch("baloosh.cli.sys.stdin", io.StringIO(json.dumps(intent))),
             redirect_stdout(output),
         ):
             exit_code = main(
@@ -142,17 +142,17 @@ class CliTests(unittest.TestCase):
             )
 
         self.assertEqual(exit_code, 0)
-        self.assertIn("Recorded Northstar task session-1", output.getvalue())
+        self.assertIn("Recorded Baloosh task session-1", output.getvalue())
         self.assertIn("Work autonomously", output.getvalue())
         self.assertIn(
-            "northstar decision open --session-id session-1", output.getvalue()
+            "baloosh decision open --session-id session-1", output.getvalue()
         )
         self.assertNotIn("completion handoff", output.getvalue())
         self.assertNotIn("admission", output.getvalue())
 
         output = io.StringIO()
         with (
-            mock.patch("northstar.cli.Path.cwd", return_value=self.root),
+            mock.patch("baloosh.cli.Path.cwd", return_value=self.root),
             redirect_stdout(output),
         ):
             exit_code = main(["status"])
@@ -166,10 +166,10 @@ class CliTests(unittest.TestCase):
         self.assertIn('goal: "Implement recurring bookings"', output.getvalue())
 
     def test_status_lists_lightweight_sessions_separately(self) -> None:
-        with mock.patch("northstar.core._verify_codex"):
+        with mock.patch("baloosh.core._verify_codex"):
             initialize(self.root)
-        self.git("add", ".codex/hooks.json", ".northstar/config.json")
-        self.git("commit", "--quiet", "-m", "Initialize Northstar")
+        self.git("add", ".codex/hooks.json", ".baloosh/config.json")
+        self.git("commit", "--quiet", "-m", "Initialize Baloosh")
         repository, _ = status(self.root)
         start_or_update_task(
             repository,
@@ -180,7 +180,7 @@ class CliTests(unittest.TestCase):
 
         output = io.StringIO()
         with (
-            mock.patch("northstar.cli.Path.cwd", return_value=self.root),
+            mock.patch("baloosh.cli.Path.cwd", return_value=self.root),
             redirect_stdout(output),
         ):
             exit_code = main(["status"])
@@ -195,10 +195,10 @@ class CliTests(unittest.TestCase):
     def test_status_reports_a_malformed_record_without_hiding_healthy_sessions(
         self,
     ) -> None:
-        with mock.patch("northstar.core._verify_codex"):
+        with mock.patch("baloosh.core._verify_codex"):
             initialize(self.root)
-        self.git("add", ".codex/hooks.json", ".northstar/config.json")
-        self.git("commit", "--quiet", "-m", "Initialize Northstar")
+        self.git("add", ".codex/hooks.json", ".baloosh/config.json")
+        self.git("commit", "--quiet", "-m", "Initialize Baloosh")
         repository, _ = status(self.root)
         start_or_update_task(
             repository,
@@ -219,7 +219,7 @@ class CliTests(unittest.TestCase):
 
         output = io.StringIO()
         with (
-            mock.patch("northstar.cli.Path.cwd", return_value=self.root),
+            mock.patch("baloosh.cli.Path.cwd", return_value=self.root),
             redirect_stdout(output),
         ):
             exit_code = main(["status"])
@@ -231,7 +231,7 @@ class CliTests(unittest.TestCase):
         self.assertIn("damaged-session: malformed task state", output.getvalue())
 
         with (
-            mock.patch("northstar.cli.Path.cwd", return_value=self.root),
+            mock.patch("baloosh.cli.Path.cwd", return_value=self.root),
             redirect_stdout(io.StringIO()),
         ):
             self.assertEqual(main(["off"]), 0)
@@ -243,10 +243,10 @@ class CliTests(unittest.TestCase):
         )
 
     def test_off_and_on_toggle_hooks_without_dirtying_tracked_files(self) -> None:
-        with mock.patch("northstar.core._verify_codex"):
+        with mock.patch("baloosh.core._verify_codex"):
             initialize(self.root)
-        self.git("add", ".codex/hooks.json", ".northstar/config.json")
-        self.git("commit", "--quiet", "-m", "Initialize Northstar")
+        self.git("add", ".codex/hooks.json", ".baloosh/config.json")
+        self.git("commit", "--quiet", "-m", "Initialize Baloosh")
         repository, _ = status(self.root)
         start_or_update_task(
             repository,
@@ -273,22 +273,22 @@ class CliTests(unittest.TestCase):
 
         off_output = io.StringIO()
         with (
-            mock.patch("northstar.cli.Path.cwd", return_value=self.root),
+            mock.patch("baloosh.cli.Path.cwd", return_value=self.root),
             redirect_stdout(off_output),
         ):
             self.assertEqual(main(["off"]), 0)
-        self.assertIn("Northstar is now off", off_output.getvalue())
-        self.assertIn("northstar on", off_output.getvalue())
+        self.assertIn("Baloosh is now off", off_output.getvalue())
+        self.assertIn("baloosh on", off_output.getvalue())
 
         status_output = io.StringIO()
         with (
-            mock.patch("northstar.cli.Path.cwd", return_value=self.root),
+            mock.patch("baloosh.cli.Path.cwd", return_value=self.root),
             redirect_stdout(status_output),
         ):
             self.assertEqual(main(["status"]), 0)
         self.assertIn("Mode: off", status_output.getvalue())
         self.assertIn(
-            "Task: suspended (Northstar is off)", status_output.getvalue()
+            "Task: suspended (Baloosh is off)", status_output.getvalue()
         )
         git_status = subprocess.run(
             ["git", "status", "--short", "--untracked-files=all"],
@@ -302,11 +302,11 @@ class CliTests(unittest.TestCase):
 
         on_output = io.StringIO()
         with (
-            mock.patch("northstar.cli.Path.cwd", return_value=self.root),
+            mock.patch("baloosh.cli.Path.cwd", return_value=self.root),
             redirect_stdout(on_output),
         ):
             self.assertEqual(main(["on"]), 0)
-        self.assertIn("Northstar is now on", on_output.getvalue())
+        self.assertIn("Baloosh is now on", on_output.getvalue())
         self.assertIn("Archived 2 bypassed session records", on_output.getvalue())
         self.assertIsNone(load_active_task(repository))
         self.assertEqual(load_lightweight_tasks(repository), ())
@@ -316,10 +316,10 @@ class CliTests(unittest.TestCase):
         )
 
     def test_admission_command_and_status_require_current_fingerprint(self) -> None:
-        with mock.patch("northstar.core._verify_codex"):
+        with mock.patch("baloosh.core._verify_codex"):
             initialize(self.root)
-        self.git("add", ".codex/hooks.json", ".northstar/config.json")
-        self.git("commit", "--quiet", "-m", "Initialize Northstar")
+        self.git("add", ".codex/hooks.json", ".baloosh/config.json")
+        self.git("commit", "--quiet", "-m", "Initialize Baloosh")
         repository, _ = status(self.root)
         start_or_update_task(
             repository,
@@ -350,9 +350,9 @@ class CliTests(unittest.TestCase):
         }
         output = io.StringIO()
         with (
-            mock.patch("northstar.cli.Path.cwd", return_value=self.root),
+            mock.patch("baloosh.cli.Path.cwd", return_value=self.root),
             mock.patch(
-                "northstar.cli.sys.stdin", io.StringIO(json.dumps(admission))
+                "baloosh.cli.sys.stdin", io.StringIO(json.dumps(admission))
             ),
             redirect_stdout(output),
         ):
@@ -365,7 +365,7 @@ class CliTests(unittest.TestCase):
 
         current_output = io.StringIO()
         with (
-            mock.patch("northstar.cli.Path.cwd", return_value=self.root),
+            mock.patch("baloosh.cli.Path.cwd", return_value=self.root),
             redirect_stdout(current_output),
         ):
             self.assertEqual(main(["status"]), 0)
@@ -374,7 +374,7 @@ class CliTests(unittest.TestCase):
         (self.root / "feature.txt").write_text("changed\n", encoding="utf-8")
         stale_output = io.StringIO()
         with (
-            mock.patch("northstar.cli.Path.cwd", return_value=self.root),
+            mock.patch("baloosh.cli.Path.cwd", return_value=self.root),
             redirect_stdout(stale_output),
         ):
             self.assertEqual(main(["status"]), 0)
@@ -382,10 +382,10 @@ class CliTests(unittest.TestCase):
         self.assertIn("stale admitted", stale_output.getvalue())
 
     def test_decision_commands_and_status_show_pending_then_resolved(self) -> None:
-        with mock.patch("northstar.core._verify_codex"):
+        with mock.patch("baloosh.core._verify_codex"):
             initialize(self.root)
-        self.git("add", ".codex/hooks.json", ".northstar/config.json")
-        self.git("commit", "--quiet", "-m", "Initialize Northstar")
+        self.git("add", ".codex/hooks.json", ".baloosh/config.json")
+        self.git("commit", "--quiet", "-m", "Initialize Baloosh")
         repository, _ = status(self.root)
         start_or_update_task(
             repository,
@@ -411,9 +411,9 @@ class CliTests(unittest.TestCase):
         }
         output = io.StringIO()
         with (
-            mock.patch("northstar.cli.Path.cwd", return_value=self.root),
+            mock.patch("baloosh.cli.Path.cwd", return_value=self.root),
             mock.patch(
-                "northstar.cli.sys.stdin", io.StringIO(json.dumps(packet))
+                "baloosh.cli.sys.stdin", io.StringIO(json.dumps(packet))
             ),
             redirect_stdout(output),
         ):
@@ -421,7 +421,7 @@ class CliTests(unittest.TestCase):
                 main(["decision", "open", "--session-id", "session-1"]), 0
             )
 
-        self.assertIn("Registered Northstar task session-1", output.getvalue())
+        self.assertIn("Registered Baloosh task session-1", output.getvalue())
         self.assertIn("I need your call on one thing", output.getvalue())
         self.assertIn("A short reply is enough", output.getvalue())
         self.assertNotIn("Why this belongs to the human", output.getvalue())
@@ -433,9 +433,9 @@ class CliTests(unittest.TestCase):
         )
         resolution = {"resolution": "Cancellation affects one occurrence."}
         with (
-            mock.patch("northstar.cli.Path.cwd", return_value=self.root),
+            mock.patch("baloosh.cli.Path.cwd", return_value=self.root),
             mock.patch(
-                "northstar.cli.sys.stdin", io.StringIO(json.dumps(resolution))
+                "baloosh.cli.sys.stdin", io.StringIO(json.dumps(resolution))
             ),
             redirect_stdout(io.StringIO()),
         ):
@@ -446,7 +446,7 @@ class CliTests(unittest.TestCase):
 
         status_output = io.StringIO()
         with (
-            mock.patch("northstar.cli.Path.cwd", return_value=self.root),
+            mock.patch("baloosh.cli.Path.cwd", return_value=self.root),
             redirect_stdout(status_output),
         ):
             self.assertEqual(main(["status"]), 0)

@@ -9,18 +9,18 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from northstar.core import (
+from baloosh.core import (
     CONFIG_RELATIVE_PATH,
     DISABLED_RELATIVE_PATH,
     HOOKS_RELATIVE_PATH,
-    NORTHSTAR_HOOK_GROUPS,
+    BALOOSH_HOOK_GROUPS,
     TASKS_IGNORE_RELATIVE_PATH,
     TASKS_RELATIVE_PATH,
-    NorthstarError,
+    BalooshError,
     atomic_write,
     initialize,
-    northstar_is_enabled,
-    set_northstar_enabled,
+    baloosh_is_enabled,
+    set_baloosh_enabled,
     status,
     working_tree_is_clean,
 )
@@ -32,8 +32,8 @@ class RepositoryTestCase(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name).resolve()
         self.git(root, "init", "--quiet")
-        self.git(root, "config", "user.email", "northstar@example.test")
-        self.git(root, "config", "user.name", "Northstar Tests")
+        self.git(root, "config", "user.email", "baloosh@example.test")
+        self.git(root, "config", "user.name", "Baloosh Tests")
         if commit:
             (root / "README.md").write_text("fixture\n", encoding="utf-8")
             self.git(root, "add", "README.md")
@@ -51,7 +51,7 @@ class RepositoryTestCase(unittest.TestCase):
         )
 
     def initialize(self, root: Path):
-        with mock.patch("northstar.core._verify_codex"):
+        with mock.patch("baloosh.core._verify_codex"):
             return initialize(root)
 
 
@@ -68,7 +68,7 @@ class InitializationTests(RepositoryTestCase):
         )
 
         hooks = json.loads((root / HOOKS_RELATIVE_PATH).read_text(encoding="utf-8"))
-        for event, group in NORTHSTAR_HOOK_GROUPS.items():
+        for event, group in BALOOSH_HOOK_GROUPS.items():
             self.assertIn(group, hooks["hooks"][event])
         self.assertEqual(
             hooks["hooks"]["UserPromptSubmit"][0]["hooks"][0]["statusMessage"],
@@ -90,7 +90,7 @@ class InitializationTests(RepositoryTestCase):
                 "check-ignore",
                 "--quiet",
                 "--no-index",
-                ".northstar/tasks/task.json",
+                ".baloosh/tasks/task.json",
             ],
             cwd=root,
             check=False,
@@ -102,7 +102,7 @@ class InitializationTests(RepositoryTestCase):
         ).stdout.splitlines()
         self.assertEqual(
             status_lines,
-            ["?? .codex/hooks.json", "?? .northstar/config.json"],
+            ["?? .baloosh/config.json", "?? .codex/hooks.json"],
         )
 
         for relative_path in (
@@ -132,7 +132,7 @@ class InitializationTests(RepositoryTestCase):
                 snapshot,
             )
 
-    def test_initialization_upgrades_exact_prior_northstar_hooks(self) -> None:
+    def test_initialization_upgrades_exact_prior_baloosh_hooks(self) -> None:
         root = self.make_repository()
         self.initialize(root)
         hooks_path = root / HOOKS_RELATIVE_PATH
@@ -147,7 +147,7 @@ class InitializationTests(RepositoryTestCase):
 
         self.assertIn(HOOKS_RELATIVE_PATH, result.changed_paths)
         upgraded = json.loads(hooks_path.read_text(encoding="utf-8"))
-        for event, group in NORTHSTAR_HOOK_GROUPS.items():
+        for event, group in BALOOSH_HOOK_GROUPS.items():
             self.assertEqual(upgraded["hooks"][event], [group])
 
     def test_merges_existing_json_hooks_and_preserves_codex_config(self) -> None:
@@ -183,7 +183,7 @@ class InitializationTests(RepositoryTestCase):
         merged = json.loads((root / HOOKS_RELATIVE_PATH).read_text(encoding="utf-8"))
         self.assertEqual(merged["description"], "Existing hooks.")
         self.assertEqual(merged["hooks"]["PostToolUse"], [existing_group])
-        for event, group in NORTHSTAR_HOOK_GROUPS.items():
+        for event, group in BALOOSH_HOOK_GROUPS.items():
             self.assertIn(group, merged["hooks"][event])
         self.assertEqual(
             (codex_directory / "config.toml").read_text(encoding="utf-8"),
@@ -197,23 +197,23 @@ class InitializationTests(RepositoryTestCase):
         original = b'{"hooks": []}\n'
         hooks_path.write_bytes(original)
 
-        with self.assertRaisesRegex(NorthstarError, "must contain a `hooks` object"):
+        with self.assertRaisesRegex(BalooshError, "must contain a `hooks` object"):
             self.initialize(root)
 
         self.assertEqual(hooks_path.read_bytes(), original)
         self.assertFalse((root / CONFIG_RELATIVE_PATH).exists())
         self.assertFalse((root / TASKS_RELATIVE_PATH).exists())
 
-    def test_refuses_changed_northstar_hook_instead_of_duplicating_it(self) -> None:
+    def test_refuses_changed_baloosh_hook_instead_of_duplicating_it(self) -> None:
         root = self.make_repository()
         hooks_path = root / HOOKS_RELATIVE_PATH
         hooks_path.parent.mkdir()
-        changed_group = json.loads(json.dumps(NORTHSTAR_HOOK_GROUPS["Stop"]))
+        changed_group = json.loads(json.dumps(BALOOSH_HOOK_GROUPS["Stop"]))
         changed_group["hooks"][0]["timeout"] = 99
         original = json.dumps({"hooks": {"Stop": [changed_group]}}).encode()
         hooks_path.write_bytes(original)
 
-        with self.assertRaisesRegex(NorthstarError, "changed Northstar command"):
+        with self.assertRaisesRegex(BalooshError, "changed Baloosh command"):
             self.initialize(root)
 
         self.assertEqual(hooks_path.read_bytes(), original)
@@ -226,7 +226,7 @@ class InitializationTests(RepositoryTestCase):
         original = b"[hooks]\n"
         config_path.write_bytes(original)
 
-        with self.assertRaisesRegex(NorthstarError, "already defines inline hooks"):
+        with self.assertRaisesRegex(BalooshError, "already defines inline hooks"):
             self.initialize(root)
 
         self.assertEqual(config_path.read_bytes(), original)
@@ -240,7 +240,7 @@ class InitializationTests(RepositoryTestCase):
         original = b'{"version": 99, "checks": []}\n'
         config_path.write_bytes(original)
 
-        with self.assertRaisesRegex(NorthstarError, "unsupported Northstar config"):
+        with self.assertRaisesRegex(BalooshError, "unsupported Baloosh config"):
             self.initialize(root)
 
         self.assertEqual(config_path.read_bytes(), original)
@@ -249,7 +249,7 @@ class InitializationTests(RepositoryTestCase):
     def test_refuses_repository_without_an_initial_commit(self) -> None:
         root = self.make_repository(commit=False)
 
-        with self.assertRaisesRegex(NorthstarError, "has no initial commit"):
+        with self.assertRaisesRegex(BalooshError, "has no initial commit"):
             self.initialize(root)
 
     def test_refuses_when_codex_is_not_available(self) -> None:
@@ -261,8 +261,8 @@ class InitializationTests(RepositoryTestCase):
                 return None
             return real_which(command)
 
-        with mock.patch("northstar.core.shutil.which", side_effect=without_codex):
-            with self.assertRaisesRegex(NorthstarError, "Codex is required"):
+        with mock.patch("baloosh.core.shutil.which", side_effect=without_codex):
+            with self.assertRaisesRegex(BalooshError, "Codex is required"):
                 initialize(root)
 
         self.assertFalse((root / CONFIG_RELATIVE_PATH).exists())
@@ -271,9 +271,9 @@ class InitializationTests(RepositoryTestCase):
         root = self.make_repository()
         target = root / "elsewhere"
         target.mkdir()
-        (root / ".northstar").symlink_to(target, target_is_directory=True)
+        (root / ".baloosh").symlink_to(target, target_is_directory=True)
 
-        with self.assertRaisesRegex(NorthstarError, "symlinked path"):
+        with self.assertRaisesRegex(BalooshError, "symlinked path"):
             self.initialize(root)
 
     def test_directory_creation_failure_is_actionable_and_cleans_up(self) -> None:
@@ -293,10 +293,10 @@ class InitializationTests(RepositoryTestCase):
             )
 
         with mock.patch.object(Path, "mkdir", autospec=True, side_effect=fail_for_codex):
-            with self.assertRaisesRegex(NorthstarError, "cannot create .codex"):
+            with self.assertRaisesRegex(BalooshError, "cannot create .codex"):
                 self.initialize(root)
 
-        self.assertFalse((root / ".northstar").exists())
+        self.assertFalse((root / ".baloosh").exists())
         self.assertFalse((root / ".codex").exists())
 
     def test_failure_after_first_write_rolls_back_new_files_and_directories(self) -> None:
@@ -311,11 +311,11 @@ class InitializationTests(RepositoryTestCase):
                 raise PermissionError("denied after first write")
             real_atomic_write(path, payload, mode=mode)
 
-        with mock.patch("northstar.core.atomic_write", side_effect=fail_second_write):
-            with self.assertRaisesRegex(NorthstarError, "cannot write .codex/hooks.json"):
+        with mock.patch("baloosh.core.atomic_write", side_effect=fail_second_write):
+            with self.assertRaisesRegex(BalooshError, "cannot write .codex/hooks.json"):
                 self.initialize(root)
 
-        self.assertFalse((root / ".northstar").exists())
+        self.assertFalse((root / ".baloosh").exists())
         self.assertFalse((root / ".codex").exists())
 
     def test_failed_init_restores_existing_hooks_content_and_mode(self) -> None:
@@ -330,7 +330,7 @@ class InitializationTests(RepositoryTestCase):
             "matcher": "Bash",
             "hooks": [{"type": "command", "command": "./existing-hook"}],
         }
-        legacy_group = json.loads(json.dumps(NORTHSTAR_HOOK_GROUPS["Stop"]))
+        legacy_group = json.loads(json.dumps(BALOOSH_HOOK_GROUPS["Stop"]))
         legacy_group["hooks"][0].pop("statusMessage")
         original_hooks = json.dumps(
             {
@@ -354,9 +354,9 @@ class InitializationTests(RepositoryTestCase):
                 raise PermissionError("ignore write denied")
             real_atomic_write(path, payload, mode=mode)
 
-        with mock.patch("northstar.core.atomic_write", side_effect=fail_ignore_write):
+        with mock.patch("baloosh.core.atomic_write", side_effect=fail_ignore_write):
             with self.assertRaisesRegex(
-                NorthstarError, "cannot write .northstar/tasks/.gitignore"
+                BalooshError, "cannot write .baloosh/tasks/.gitignore"
             ):
                 self.initialize(root)
 
@@ -395,38 +395,38 @@ class StatusTests(RepositoryTestCase):
     def test_refuses_status_before_initialization(self) -> None:
         root = self.make_repository()
 
-        with self.assertRaisesRegex(NorthstarError, "not initialized"):
+        with self.assertRaisesRegex(BalooshError, "not initialized"):
             status(root)
 
     def test_local_mode_is_idempotent_and_ignored_by_git(self) -> None:
         root = self.make_repository()
         self.initialize(root)
-        self.git(root, "add", ".codex/hooks.json", ".northstar/config.json")
-        self.git(root, "commit", "--quiet", "-m", "Initialize Northstar")
+        self.git(root, "add", ".codex/hooks.json", ".baloosh/config.json")
+        self.git(root, "commit", "--quiet", "-m", "Initialize Baloosh")
         repository, _ = status(root)
 
-        self.assertTrue(northstar_is_enabled(repository))
-        self.assertTrue(set_northstar_enabled(repository, enabled=False))
-        self.assertFalse(northstar_is_enabled(repository))
+        self.assertTrue(baloosh_is_enabled(repository))
+        self.assertTrue(set_baloosh_enabled(repository, enabled=False))
+        self.assertFalse(baloosh_is_enabled(repository))
         self.assertTrue((root / DISABLED_RELATIVE_PATH).is_file())
-        self.assertFalse(set_northstar_enabled(repository, enabled=False))
+        self.assertFalse(set_baloosh_enabled(repository, enabled=False))
         self.assertEqual(
             self.git(root, "status", "--short", "--untracked-files=all").stdout,
             "",
         )
 
-        self.assertTrue(set_northstar_enabled(repository, enabled=True))
-        self.assertTrue(northstar_is_enabled(repository))
+        self.assertTrue(set_baloosh_enabled(repository, enabled=True))
+        self.assertTrue(baloosh_is_enabled(repository))
         self.assertFalse((root / DISABLED_RELATIVE_PATH).exists())
-        self.assertFalse(set_northstar_enabled(repository, enabled=True))
+        self.assertFalse(set_baloosh_enabled(repository, enabled=True))
 
 
 class WorkingTreeTests(RepositoryTestCase):
     def test_only_attributed_check_artifacts_leave_the_tree_clean(self) -> None:
         root = self.make_repository()
         self.initialize(root)
-        self.git(root, "add", ".codex/hooks.json", ".northstar/config.json")
-        self.git(root, "commit", "--quiet", "-m", "Initialize Northstar")
+        self.git(root, "add", ".codex/hooks.json", ".baloosh/config.json")
+        self.git(root, "commit", "--quiet", "-m", "Initialize Baloosh")
         repository, _ = status(root)
         artifact = root / "cache" / "module.bin"
         artifact.parent.mkdir()
@@ -445,8 +445,8 @@ class WorkingTreeTests(RepositoryTestCase):
     def test_attributed_artifacts_do_not_excuse_tracked_changes(self) -> None:
         root = self.make_repository()
         self.initialize(root)
-        self.git(root, "add", ".codex/hooks.json", ".northstar/config.json")
-        self.git(root, "commit", "--quiet", "-m", "Initialize Northstar")
+        self.git(root, "add", ".codex/hooks.json", ".baloosh/config.json")
+        self.git(root, "commit", "--quiet", "-m", "Initialize Baloosh")
         repository, _ = status(root)
         artifacts = ("cache/module.bin", "README.md", "RENAMED.md")
         (root / "cache").mkdir()
@@ -468,7 +468,7 @@ class AtomicWriteTests(unittest.TestCase):
             path = Path(temporary) / "state.json"
             path.write_bytes(b"original\n")
 
-            with mock.patch("northstar.core.os.replace", side_effect=OSError("boom")):
+            with mock.patch("baloosh.core.os.replace", side_effect=OSError("boom")):
                 with self.assertRaises(OSError):
                     atomic_write(path, b"replacement\n")
 

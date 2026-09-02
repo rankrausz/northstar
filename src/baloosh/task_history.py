@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from northstar.core import NorthstarError
+from baloosh.core import BalooshError
 
 
 EVENT_TYPES = frozenset(
@@ -67,16 +67,16 @@ def decode_history(raw_events: Any, label: str) -> tuple[dict[str, Any], ...]:
     """Validate historical event records and reduce them to current audit data."""
 
     if not isinstance(raw_events, list) or not raw_events:
-        raise NorthstarError(f"{label} events must be a non-empty array")
+        raise BalooshError(f"{label} events must be a non-empty array")
     events: list[dict[str, Any]] = []
     for index, raw in enumerate(raw_events):
         if not isinstance(raw, dict) or raw.get("sequence") != index + 1:
-            raise NorthstarError(
+            raise BalooshError(
                 f"{label} events must have consecutive sequence numbers"
             )
         event_type = raw.get("type")
         if event_type not in EVENT_TYPES:
-            raise NorthstarError(
+            raise BalooshError(
                 f"{label} contains unsupported event {event_type!r}"
             )
         allowed = {
@@ -86,7 +86,7 @@ def decode_history(raw_events: Any, label: str) -> tuple[dict[str, Any], ...]:
             *LEGACY_DETAIL_FIELDS.get(event_type, ()),
         }
         if set(raw) - allowed:
-            raise NorthstarError(f"{label} has a malformed {event_type} event")
+            raise BalooshError(f"{label} has a malformed {event_type} event")
         event = {"sequence": index + 1, "type": event_type}
         for field in AUDIT_FIELDS[event_type]:
             if field in raw:
@@ -101,17 +101,17 @@ def validate_history(
 ) -> None:
     for index, event in enumerate(events):
         if not isinstance(event, dict) or event.get("sequence") != index + 1:
-            raise NorthstarError(
+            raise BalooshError(
                 f"{label} events must have consecutive sequence numbers"
             )
         event_type = event.get("type")
         if event_type not in EVENT_TYPES:
-            raise NorthstarError(
+            raise BalooshError(
                 f"{label} contains unsupported event {event_type!r}"
             )
         expected = {"sequence", "type", *AUDIT_FIELDS[event_type]}
         if set(event) != expected:
-            raise NorthstarError(f"{label} has a malformed {event_type} event")
+            raise BalooshError(f"{label} has a malformed {event_type} event")
         _validate_audit_event(event, label)
 
 
@@ -121,8 +121,8 @@ def _validate_audit_event(event: dict[str, Any], label: str) -> None:
         if field in event and (
             not isinstance(event[field], str) or not event[field]
         ):
-            raise NorthstarError(f"{label} has an invalid {event_type} event")
+            raise BalooshError(f"{label} has an invalid {event_type} event")
     if "message_count" in event:
         count = event["message_count"]
         if isinstance(count, bool) or not isinstance(count, int) or count <= 0:
-            raise NorthstarError(f"{label} has an invalid intent event")
+            raise BalooshError(f"{label} has an invalid intent event")

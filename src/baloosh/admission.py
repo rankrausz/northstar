@@ -1,4 +1,4 @@
-"""Repository evidence and completion admission for Northstar V0."""
+"""Repository evidence and completion admission for Baloosh V0."""
 
 from __future__ import annotations
 
@@ -13,15 +13,15 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, BinaryIO, Callable
 
-from northstar.core import (
+from baloosh.core import (
     Check,
     Config,
-    NorthstarError,
+    BalooshError,
     Repository,
     locked_repository_operation,
 )
-from northstar.protocol import admission_protocol as render_admission_request
-from northstar.tasks import (
+from baloosh.protocol import admission_protocol as render_admission_request
+from baloosh.tasks import (
     ADMISSION_ADMITTED,
     ADMISSION_FIELDS,
     ADMISSION_WITHHELD,
@@ -48,7 +48,7 @@ MAX_UNTRACKED_CONTENT_BYTES = 100_000
 MAX_UNTRACKED_FILES = 1_000
 MAX_CHECK_OUTPUT_BYTES = 32_000
 STREAM_CHUNK_BYTES = 64 * 1024
-TRUNCATION_MARKER = b"\n... Northstar output truncated ...\n"
+TRUNCATION_MARKER = b"\n... Baloosh output truncated ...\n"
 
 
 @dataclass(frozen=True)
@@ -147,7 +147,7 @@ def snapshot_repository(
     )
 
     digest = hashlib.sha256()
-    _hash_part(digest, b"northstar-repository-snapshot-v3")
+    _hash_part(digest, b"baloosh-repository-snapshot-v3")
     _hash_part(digest, starting_commit.encode("utf-8"))
     _hash_part(digest, head)
     _hash_stream_part(digest, status_before)
@@ -221,7 +221,7 @@ def snapshot_repository(
         or diff_result != diff_after
         or untracked_paths != paths_after
     ):
-        raise NorthstarError("repository changed while it was inspected; retry")
+        raise BalooshError("repository changed while it was inspected; retry")
 
     return RepositorySnapshot(
         fingerprint=digest.hexdigest(),
@@ -440,7 +440,7 @@ def record_agent_admission(
             details.append("missing: " + ", ".join(missing))
         if unknown:
             details.append("unsupported: " + ", ".join(unknown))
-        raise NorthstarError(
+        raise BalooshError(
             "admission input must contain exactly fingerprint, status, and reasons"
             + (f" ({'; '.join(details)})" if details else "")
         )
@@ -448,30 +448,30 @@ def record_agent_admission(
     status = data["status"]
     reasons = data["reasons"]
     if not isinstance(fingerprint, str) or not fingerprint:
-        raise NorthstarError("admission fingerprint must be a non-empty string")
+        raise BalooshError("admission fingerprint must be a non-empty string")
     if status not in {ADMISSION_ADMITTED, ADMISSION_WITHHELD}:
-        raise NorthstarError("admission status must be `admitted` or `withheld`")
+        raise BalooshError("admission status must be `admitted` or `withheld`")
     if (
         not isinstance(reasons, list)
         or not reasons
         or any(not isinstance(reason, str) or not reason.strip() for reason in reasons)
     ):
-        raise NorthstarError("admission reasons must be an array of non-empty strings")
+        raise BalooshError("admission reasons must be an array of non-empty strings")
 
     task = load_task(repository, session_id)
     if task.evidence is None or task.evidence.fingerprint != fingerprint:
-        raise NorthstarError("admission fingerprint does not match collected evidence")
+        raise BalooshError("admission fingerprint does not match collected evidence")
     current = snapshot_repository(
         repository, task.starting_commit, check_artifacts=task.check_artifacts
     )
     if current.fingerprint != fingerprint:
-        raise NorthstarError("repository changed after evidence collection; review again")
+        raise BalooshError("repository changed after evidence collection; review again")
     if task.review_requested_fingerprint != fingerprint:
-        raise NorthstarError("no semantic admission review is pending for this fingerprint")
+        raise BalooshError("no semantic admission review is pending for this fingerprint")
     if status == ADMISSION_ADMITTED:
         blockers = deterministic_blockers(task)
         if blockers:
-            raise NorthstarError("cannot admit completion: " + "; ".join(blockers))
+            raise BalooshError("cannot admit completion: " + "; ".join(blockers))
 
     admission = Admission(
         fingerprint=fingerprint,
@@ -505,7 +505,7 @@ def record_terminal_withheld(
 
 def mark_review_requested(repository: Repository, task: Task) -> Task:
     if task.evidence is None:
-        raise NorthstarError("cannot request admission without evidence")
+        raise BalooshError("cannot request admission without evidence")
     return request_admission_review(
         repository,
         session_id=task.session_id,
@@ -523,10 +523,10 @@ def _git_bytes(repository: Repository, *arguments: str) -> bytes:
             check=False,
         )
     except OSError as error:
-        raise NorthstarError(f"could not inspect repository: {error}") from error
+        raise BalooshError(f"could not inspect repository: {error}") from error
     if result.returncode != 0:
         detail = result.stderr.decode("utf-8", "replace").strip() or "unknown Git error"
-        raise NorthstarError(f"could not inspect repository: {detail}")
+        raise BalooshError(f"could not inspect repository: {detail}")
     return result.stdout
 
 
@@ -546,7 +546,7 @@ def _git_stream(
                 stderr=stderr_file,
             )
         except OSError as error:
-            raise NorthstarError(f"could not inspect repository: {error}") from error
+            raise BalooshError(f"could not inspect repository: {error}") from error
         assert process.stdout is not None
         try:
             with process.stdout:
@@ -563,7 +563,7 @@ def _git_stream(
         if return_code != 0:
             stderr_file.seek(0)
             detail = _bounded_file(stderr_file, MAX_CHECK_OUTPUT_BYTES).text().strip()
-            raise NorthstarError(
+            raise BalooshError(
                 f"could not inspect repository: {detail or 'unknown Git error'}"
             )
     return _StreamDigest(size=size, sha256=content_digest.digest())
@@ -588,7 +588,7 @@ def _git_nul_paths(
 
     result = _git_stream(repository, *arguments, sink=consume)
     if pending:
-        raise NorthstarError("could not inspect repository: malformed Git path output")
+        raise BalooshError("could not inspect repository: malformed Git path output")
     return result
 
 
@@ -608,7 +608,7 @@ def _inspect_untracked_path(
             try:
                 before_file = os.fstat(descriptor)
                 if not _same_file(before_path, before_file):
-                    raise NorthstarError(
+                    raise BalooshError(
                         f"untracked file changed while it was inspected: {display_path}"
                     )
                 content_digest = hashlib.sha256()
@@ -630,7 +630,7 @@ def _inspect_untracked_path(
                 or _metadata_changed(after_file, after_path)
                 or size != after_file.st_size
             ):
-                raise NorthstarError(
+                raise BalooshError(
                     f"untracked file changed while it was inspected: {display_path}"
                 )
             stream_digest = _StreamDigest(size, content_digest.digest())
@@ -641,7 +641,7 @@ def _inspect_untracked_path(
             if _metadata_changed(before_path, after_path) or target != os.fsencode(
                 os.readlink(filesystem_path)
             ):
-                raise NorthstarError(
+                raise BalooshError(
                     f"untracked file changed while it was inspected: {display_path}"
                 )
             size = len(target)
@@ -649,13 +649,13 @@ def _inspect_untracked_path(
             is_text = b"\0" not in target
             stream_digest = _StreamDigest(size, hashlib.sha256(target).digest())
         else:
-            raise NorthstarError(
+            raise BalooshError(
                 f"cannot fingerprint unsupported untracked file type: {display_path}"
             )
-    except NorthstarError:
+    except BalooshError:
         raise
     except OSError as error:
-        raise NorthstarError(
+        raise BalooshError(
             f"cannot inspect untracked file {display_path!r}: {error}"
         ) from error
 

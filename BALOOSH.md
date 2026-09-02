@@ -1,8 +1,8 @@
-# NORTHSTAR
+# BALOOSH
 
 ## Product & Engineering Charter
 
-**Product:** Northstar
+**Product:** Baloosh
 **Category:** Repository-native delegation and assurance layer for coding agents
 **Initial integrations:** Codex, Claude Code
 **Status:** Pre-V0
@@ -12,11 +12,11 @@
 
 # 1. Purpose
 
-This document defines what Northstar is, why it should exist, the principles that should remain true as it evolves, and how we will know whether it provides real value.
+This document defines what Baloosh is, why it should exist, the principles that should remain true as it evolves, and how we will know whether it provides real value.
 
 It is intentionally not a detailed implementation specification.
 
-Northstar should itself be built using the philosophy described here: preserve the desired outcome, allow coding agents broad engineering freedom, verify results, and avoid unnecessary process.
+Baloosh should itself be built using the philosophy described here: preserve the desired outcome, allow coding agents broad engineering freedom, verify results, and avoid unnecessary process.
 
 A separate `V0.md` should define exactly what is being built now.
 
@@ -58,7 +58,7 @@ The scarce resource is increasingly:
 
 > **Human attention and judgment.**
 
-Northstar exists to reduce the amount of human attention required to obtain trustworthy software work from coding agents.
+Baloosh exists to reduce the amount of human attention required to obtain trustworthy software work from coding agents.
 
 ---
 
@@ -70,7 +70,7 @@ The user should be able to say:
 
 Then mostly leave the agent alone.
 
-Northstar should help ensure that:
+Baloosh should help ensure that:
 
 * the original intent remains stable;
 * the agent retains broad implementation freedom;
@@ -84,9 +84,9 @@ The user should spend less time supervising while being able to delegate larger 
 
 ---
 
-# 4. Northstar Is Not Another Coding Agent
+# 4. Baloosh Is Not Another Coding Agent
 
-Northstar does not replace Codex or Claude Code.
+Baloosh does not replace Codex or Claude Code.
 
 It does not provide its own general-purpose coding intelligence.
 
@@ -102,7 +102,7 @@ It does not try to outperform the underlying agent at:
 
 Those are responsibilities of the coding agent.
 
-Northstar operates around them.
+Baloosh operates around them.
 
 Conceptually:
 
@@ -113,7 +113,7 @@ Human
   │ priorities
   │ product judgment
   ▼
-Northstar
+Baloosh
   │
   │ preserve intent
   │ define delegation boundary
@@ -135,19 +135,19 @@ Repository
 
 Codex and Claude Code are execution harnesses.
 
-Northstar is the **delegation and assurance layer** above them.
+Baloosh is the **delegation and assurance layer** above them.
 
 ---
 
 # 5. Repository-Native by Design
 
-Northstar should live with the project.
+Baloosh should live with the project.
 
 The intended setup is:
 
 ```bash
 cd my-project
-northstar init
+baloosh init
 ```
 
 After installation, the user continues using their normal tools:
@@ -165,36 +165,36 @@ claude
 There should normally be no:
 
 ```bash
-northstar run codex
+baloosh run codex
 ```
 
-No separate Northstar chat.
+No separate Baloosh chat.
 
 No replacement IDE.
 
 No separate workflow the user must remember.
 
-Northstar should become part of how agents interact with that repository.
+Baloosh should become part of how agents interact with that repository.
 
 ---
 
 # 6. No Additional AI Account
 
-Northstar should not require the user to provide an OpenAI, Anthropic, or other model API key.
+Baloosh should not require the user to provide an OpenAI, Anthropic, or other model API key.
 
 The user already has access to intelligence through the coding agent they are using.
 
 Therefore:
 
 ```text
-Codex + Northstar
+Codex + Baloosh
 → Codex supplies reasoning
 
-Claude Code + Northstar
+Claude Code + Baloosh
 → Claude supplies reasoning
 ```
 
-Northstar supplies:
+Baloosh supplies:
 
 * protocol;
 * state;
@@ -206,13 +206,13 @@ Northstar supplies:
 
 The active coding agent supplies semantic reasoning when required.
 
-Northstar should avoid becoming an independent inference service unless future evidence demonstrates a compelling reason.
+Baloosh should avoid becoming an independent inference service unless future evidence demonstrates a compelling reason.
 
 ---
 
 # 7. Deterministic Core, Agent-Supplied Intelligence
 
-Northstar should perform mechanically observable work itself wherever possible.
+Baloosh should perform mechanically observable work itself wherever possible.
 
 Examples:
 
@@ -239,13 +239,13 @@ For example:
 
 > Is this assumption important enough that getting it wrong would redirect the task?
 
-Northstar should define **what must be reasoned about**, while avoiding ownership of the underlying model.
+Baloosh should define **what must be reasoned about**, while avoiding ownership of the underlying model.
 
 ---
 
-# 8. `northstar init`
+# 8. `baloosh init`
 
-`northstar init` should be small, predictable, and primarily deterministic.
+`baloosh init` should be small, predictable, and primarily deterministic.
 
 It may:
 
@@ -254,7 +254,7 @@ It may:
 * install project-level integration;
 * discover available test/lint/typecheck/build commands;
 * inspect Git configuration;
-* create minimal Northstar state;
+* create minimal Baloosh state;
 * configure adapters for supported agents.
 
 It should not attempt to permanently "understand the repository."
@@ -268,7 +268,7 @@ It should not require AI inference merely to install.
 Example:
 
 ```text
-$ northstar init
+$ baloosh init
 
 Detected:
 ✓ Git repository
@@ -278,19 +278,19 @@ Detected:
 ✓ npm run lint
 ✓ npm run typecheck
 
-Northstar installed.
+Baloosh installed.
 ```
 
 ---
 
 # 9. Minimal Repository State
 
-Northstar should store as little state as possible.
+Baloosh should store as little state as possible.
 
 Conceptually:
 
 ```text
-.northstar/
+.baloosh/
     config
     principles
     decisions
@@ -298,7 +298,7 @@ Conceptually:
 
 Exact representation is an implementation detail.
 
-Northstar may also install small integration files for agents, such as project-level hooks, instructions, or settings.
+Baloosh may also install small integration files for agents, such as project-level hooks, instructions, or settings.
 
 Generated repository summaries should not become persistent truth.
 
@@ -306,7 +306,7 @@ Generated repository summaries should not become persistent truth.
 
 # 10. Primary Optimization Target
 
-Northstar optimizes:
+Baloosh optimizes:
 
 > **Human attention per trustworthy successful task.**
 
@@ -327,7 +327,7 @@ A system that completes individual features while gradually degrading the codeba
 
 # 11. Core Product Loop
 
-The fundamental Northstar loop is intentionally small:
+The fundamental Baloosh loop is intentionally small:
 
 ```text
 USER INTENT
@@ -364,7 +364,7 @@ This is the heart of the product.
 
 # 12. Preserve Intent, Not Specification
 
-Northstar should preserve what the user actually said.
+Baloosh should preserve what the user actually said.
 
 It should not manufacture precision.
 
@@ -372,7 +372,7 @@ If the user says:
 
 > Make booking creation easier.
 
-Northstar should not invent a ten-point product specification.
+Baloosh should not invent a ten-point product specification.
 
 Uncertainty should remain uncertainty.
 
@@ -401,13 +401,13 @@ If the request is exploratory, the model should preserve that openness.
 
 # 13. Delegation Boundary
 
-The most important semantic capability in Northstar is deciding:
+The most important semantic capability in Baloosh is deciding:
 
 > **Does this decision actually belong to the human?**
 
 Most agent uncertainty should never reach the user.
 
-Northstar should first attempt to resolve it using:
+Baloosh should first attempt to resolve it using:
 
 * repository evidence;
 * current behavior;
@@ -437,7 +437,7 @@ Implementation importance alone does not make something a human decision.
 
 # 14. Decision Compression
 
-Northstar should not forward implementation questions directly to the user.
+Baloosh should not forward implementation questions directly to the user.
 
 Bad:
 
@@ -464,7 +464,7 @@ Why this belongs to the human
 The structure is for reliable state and review, not a user-facing form. The
 agent should ask naturally, compress implementation detail into the product
 choice the human actually owns, and include only the important content in plain
-language. The user should not have to parse Northstar's protocol to decide.
+language. The user should not have to parse Baloosh's protocol to decide.
 
 Example of the underlying content:
 
@@ -492,7 +492,7 @@ A
 
 and return immediately to whatever they were doing.
 
-The same distinction applies at completion: Northstar may use structured
+The same distinction applies at completion: Baloosh may use structured
 evidence internally, but the handoff should sound like a concise human
 collaborator. It should lead with the outcome, simplify the relevant details,
 and make the next step clear without imposing a fixed response template.
@@ -517,7 +517,7 @@ Ideally:
       └── 1 user interruption
 ```
 
-If Northstar becomes a sophisticated way of asking more questions, the product has failed.
+If Baloosh becomes a sophisticated way of asking more questions, the product has failed.
 
 ---
 
@@ -527,7 +527,7 @@ Agents constantly make assumptions.
 
 Most should remain invisible.
 
-Northstar should care only about assumptions whose falsity could significantly redirect the task or propagate errors broadly.
+Baloosh should care only about assumptions whose falsity could significantly redirect the task or propagate errors broadly.
 
 Example:
 
@@ -537,7 +537,7 @@ The agent may continue when evidence is strong.
 
 But the assumption should remain revisable.
 
-If contradictory evidence appears, Northstar should ensure the task is re-evaluated rather than allowing an early assumption to silently propagate through many changes.
+If contradictory evidence appears, Baloosh should ensure the task is re-evaluated rather than allowing an early assumption to silently propagate through many changes.
 
 ---
 
@@ -545,7 +545,7 @@ If contradictory evidence appears, Northstar should ensure the task is re-evalua
 
 Conversation history should never be treated as authoritative repository state.
 
-When useful, Northstar should reconstruct relevant task context from:
+When useful, Baloosh should reconstruct relevant task context from:
 
 ```text
 original intent
@@ -576,13 +576,13 @@ Possible triggers include:
 
 Re-grounding should remain selective and lightweight.
 
-Northstar should not build a large "context engine" before evidence shows that one is necessary.
+Baloosh should not build a large "context engine" before evidence shows that one is necessary.
 
 ---
 
 # 18. Evidence
 
-Northstar should maintain a distinction between:
+Baloosh should maintain a distinction between:
 
 ```text
 confirmed success
@@ -617,7 +617,7 @@ The agent's narration is not evidence.
 
 # 19. Admission Control
 
-Northstar should not merely "run verification."
+Baloosh should not merely "run verification."
 
 Its responsibility is broader:
 
@@ -644,7 +644,7 @@ Codex may say:
 
 > Done.
 
-Northstar may respond internally:
+Baloosh may respond internally:
 
 ```text
 COMPLETION WITHHELD
@@ -688,13 +688,13 @@ This reduces the likelihood that the reviewer simply inherits the implementer's 
 
 The active agent may still supply the semantic reasoning.
 
-Northstar does not require another API or model.
+Baloosh does not require another API or model.
 
 ---
 
 # 21. Epistemic Independence
 
-Northstar should respect the user's authority without blindly agreeing with them.
+Baloosh should respect the user's authority without blindly agreeing with them.
 
 The user owns normative decisions:
 
@@ -706,7 +706,7 @@ The user does not determine technical reality:
 
 Technical claims should remain evidence-driven.
 
-Northstar should distinguish:
+Baloosh should distinguish:
 
 ```text
 human preference
@@ -720,7 +720,7 @@ The system may disagree, explain why, and still allow the user to explicitly cho
 
 # 22. Code Quality
 
-Northstar's quality goal is not beautiful code for its own sake.
+Baloosh's quality goal is not beautiful code for its own sake.
 
 The objective is:
 
@@ -758,7 +758,7 @@ Individual diffs are not enough.
 
 A repository can deteriorate through many individually plausible agent changes.
 
-Long-term Northstar should help identify patterns such as:
+Long-term Baloosh should help identify patterns such as:
 
 * repeated parallel abstractions;
 * increasing duplication;
@@ -781,7 +781,7 @@ Initial solutions should prefer Git history, static evidence, and existing repos
 
 Reducing code review should not mean the user gradually stops understanding their own system.
 
-Northstar should eventually distinguish:
+Baloosh should eventually distinguish:
 
 ```text
 implementation detail
@@ -807,7 +807,7 @@ Conceptual reporting should remain rare and high signal.
 
 # 25. Learning From Corrections
 
-When a user corrects an agent, Northstar should ask:
+When a user corrects an agent, Baloosh should ask:
 
 ```text
 What actually failed?
@@ -862,7 +862,7 @@ Potential examples:
 * generalized lessons from repeated corrections.
 
 When a user explicitly says how they want the agent to act or communicate from
-now on, Northstar should be able to register that as an inspectable delegation
+now on, Baloosh should be able to register that as an inspectable delegation
 preference and apply it immediately to later work. It should not silently turn a
 task-specific comment into a durable rule; the scope and stored wording must
 remain clear to the user.
@@ -881,14 +881,14 @@ Repository reality should be derived when needed.
 
 # 27. Agent Integration
 
-Northstar should use repository-level integration mechanisms provided by each coding agent.
+Baloosh should use repository-level integration mechanisms provided by each coding agent.
 
 Each provider adapter should be thin.
 
 Conceptually:
 
 ```text
-                Northstar Core
+                 Baloosh Core
                  /          \
                 /            \
        Codex Adapter      Claude Adapter
@@ -899,9 +899,9 @@ Conceptually:
                 Repository
 ```
 
-Adapters translate agent-specific lifecycle events into Northstar concepts.
+Adapters translate agent-specific lifecycle events into Baloosh concepts.
 
-Northstar's product logic should remain provider-independent where practical.
+Baloosh's product logic should remain provider-independent where practical.
 
 Do not build a large generic plugin framework before it is needed.
 
@@ -923,9 +923,9 @@ claude
 
 The user should not have to think:
 
-> I should use Northstar for this task.
+> I should use Baloosh for this task.
 
-Northstar is already part of the repository.
+Baloosh is already part of the repository.
 
 Users should nevertheless be able to inspect:
 
@@ -943,13 +943,13 @@ Invisible does not mean opaque.
 
 # 29. Local-First
 
-Northstar should be local-first.
+Baloosh should be local-first.
 
 Repository state, task metadata, principles, decisions, and evaluation information should remain local wherever possible.
 
-Northstar should not require a cloud account.
+Baloosh should not require a cloud account.
 
-It should not require a Northstar backend to perform ordinary work.
+It should not require a Baloosh backend to perform ordinary work.
 
 It should avoid transmitting repository information except through the coding agent the user already chose to use.
 
@@ -959,7 +959,7 @@ It should avoid transmitting repository information except through the coding ag
 
 V0 exists to test one claim:
 
-> **Can Northstar let a user hand Codex a substantial task, interact with it less, and trust the result more?**
+> **Can Baloosh let a user hand Codex a substantial task, interact with it less, and trust the result more?**
 
 Everything else is secondary until this works.
 
@@ -972,10 +972,10 @@ V0 should contain only the smallest system needed to test the hypothesis.
 ## 1. Repository installation
 
 ```bash
-northstar init
+baloosh init
 ```
 
-Install Northstar into an existing repository.
+Install Baloosh into an existing repository.
 
 ## 2. One deep integration
 
@@ -1042,11 +1042,11 @@ These remain possible directions only after the core loop proves useful.
 
 # 33. Dogfooding
 
-Northstar should be used to build Northstar as early as possible.
+Baloosh should be used to build Baloosh as early as possible.
 
 Before the software works, Codex can use this charter directly.
 
-As capabilities become functional, Northstar's own repository becomes its first production test.
+As capabilities become functional, Baloosh's own repository becomes its first production test.
 
 Record real cases of:
 
@@ -1068,7 +1068,7 @@ Compare:
 ```text
 Codex alone
 vs.
-Codex + Northstar
+Codex + Baloosh
 ```
 
 on comparable real repository tasks.
@@ -1104,13 +1104,13 @@ attention =
   + active supervision
 ```
 
-Northstar must not improve this number by weakening what counts as trustworthy completion.
+Baloosh must not improve this number by weakening what counts as trustworthy completion.
 
 ---
 
 # 36. Most Important Product Metric: Decision Precision
 
-The technical heart of Northstar is not whether it can identify potentially important things.
+The technical heart of Baloosh is not whether it can identify potentially important things.
 
 It is whether it can identify the **few things worth interrupting the human for**.
 
@@ -1118,7 +1118,7 @@ Measure:
 
 > Of all interruptions, how many did users believe genuinely required their judgment?
 
-If Northstar surfaces too many decisions, users will disable it.
+If Baloosh surfaces too many decisions, users will disable it.
 
 High recall with terrible precision is not success.
 
@@ -1126,7 +1126,7 @@ High recall with terrible precision is not success.
 
 # 37. Open-Source Evaluation Asset
 
-Northstar should gradually build a corpus of realistic delegation tasks:
+Baloosh should gradually build a corpus of realistic delegation tasks:
 
 ```text
 repository state
@@ -1140,9 +1140,9 @@ admission result
 human correction
 ```
 
-An evaluation suite comparing raw agents with Northstar may become one of the project's most valuable outputs.
+An evaluation suite comparing raw agents with Baloosh may become one of the project's most valuable outputs.
 
-It should provide evidence that Northstar actually improves delegation rather than merely adding process.
+It should provide evidence that Baloosh actually improves delegation rather than merely adding process.
 
 ---
 
@@ -1150,7 +1150,7 @@ It should provide evidence that Northstar actually improves delegation rather th
 
 The strongest evidence of success is behavioral:
 
-> Users voluntarily give their coding agents larger tasks because Northstar is installed.
+> Users voluntarily give their coding agents larger tasks because Baloosh is installed.
 
 We should observe:
 
@@ -1161,7 +1161,7 @@ We should observe:
 * no reduction in task success;
 * high precision for Decision Packets;
 * reasonable execution overhead;
-* users keeping Northstar enabled.
+* users keeping Baloosh enabled.
 
 ---
 
@@ -1171,7 +1171,7 @@ Reconsider the project if:
 
 ### K1
 
-Northstar requires roughly as much attention as the raw agent.
+Baloosh requires roughly as much attention as the raw agent.
 
 ### K2
 
@@ -1191,7 +1191,7 @@ Completion Admission rarely catches problems Codex would not already catch.
 
 ### K6
 
-Northstar significantly reduces useful agent autonomy.
+Baloosh significantly reduces useful agent autonomy.
 
 ### K7
 
@@ -1203,7 +1203,7 @@ The provider integration requires brittle control that cannot reliably enforce t
 
 ### K9
 
-Agent providers absorb the useful capabilities so completely that Northstar no longer adds meaningful value.
+Agent providers absorb the useful capabilities so completely that Baloosh no longer adds meaningful value.
 
 When a kill criterion fails, reconsider the product thesis rather than automatically adding more functionality.
 
@@ -1211,7 +1211,7 @@ When a kill criterion fails, reconsider the product thesis rather than automatic
 
 # 40. Positioning
 
-Do not position Northstar as:
+Do not position Baloosh as:
 
 > A coding-agent harness.
 
@@ -1227,25 +1227,29 @@ Do not position it as:
 
 > A better AI programmer.
 
-Northstar does not replace the programmer agent.
+Baloosh does not replace the programmer agent.
 
 Preferred positioning:
 
-> **Northstar is the delegation layer for coding agents.**
+> **Baloosh is the delegation layer for coding agents.**
 
 More descriptive:
 
-> **Give your coding agent the task. Northstar keeps it aligned and makes sure the result deserves to be trusted.**
+> **Give your coding agent the task. Baloosh keeps it aligned and makes sure the result deserves to be trusted.**
 
 Technical:
 
-> **Northstar is a repository-native delegation and assurance layer for coding agents. It preserves user intent, lets agents operate autonomously, surfaces only consequential human decisions, and refuses to accept completed work without sufficient evidence.**
+> **Baloosh is a repository-native delegation and assurance layer for coding agents. It preserves user intent, lets agents operate autonomously, surfaces only consequential human decisions, and refuses to accept completed work without sufficient evidence.**
 
 ---
 
-# 41. Why “Northstar”
+# 41. Why “Baloosh”
 
-A north star provides direction without specifying every step of the route.
+Baloosh is named after a dog, and the name is meant literally.
+
+A good dog does not decide where the walk goes. It stays alongside, keeps the
+destination in view, notices when something is off, and brings back what it
+found instead of describing it.
 
 That is exactly the product philosophy.
 
@@ -1253,19 +1257,20 @@ The human defines where the software should go.
 
 The coding agent determines how to get there.
 
-Northstar exists to ensure that the work continues pointing toward the intended destination.
+Baloosh exists to ensure that the work continues pointing toward the intended
+destination, and that what comes back is real.
 
 It does not drive.
 
 It does not prescribe the path.
 
-It keeps direction visible.
+It keeps direction visible, and it retrieves evidence rather than reassurance.
 
 ---
 
 # 42. Long-Term Direction
 
-If the V0 thesis works, Northstar can gradually take responsibility for increasingly long-lived delegation.
+If the V0 thesis works, Baloosh can gradually take responsibility for increasingly long-lived delegation.
 
 Future capabilities may include:
 
@@ -1290,7 +1295,7 @@ For every proposed feature, ask:
 
 Then:
 
-> **Does this belong in Northstar, or should the underlying agent already handle it?**
+> **Does this belong in Baloosh, or should the underlying agent already handle it?**
 
 Then:
 
@@ -1302,12 +1307,12 @@ If the answers are weak, do not build the feature.
 
 # 44. Definition of Success
 
-Northstar succeeds when the normal development loop becomes:
+Baloosh succeeds when the normal development loop becomes:
 
 ```text
 Human expresses intent.
 
-Northstar preserves the direction.
+Baloosh preserves the direction.
 
 The coding agent receives broad freedom.
 
@@ -1317,7 +1322,7 @@ Only genuine human decisions are surfaced.
 
 Execution produces evidence.
 
-Northstar decides whether the work deserves admission.
+Baloosh decides whether the work deserves admission.
 
 The agent repairs problems autonomously where possible.
 
@@ -1332,4 +1337,4 @@ does not mean
 less control or a worse codebase.
 ```
 
-That is Northstar.
+That is Baloosh.

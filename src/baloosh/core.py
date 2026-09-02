@@ -1,4 +1,4 @@
-"""Deterministic repository initialization and state for Northstar V0."""
+"""Deterministic repository initialization and state for Baloosh V0."""
 
 from __future__ import annotations
 
@@ -20,8 +20,8 @@ from typing import Any, Callable, Iterator, TypeVar
 
 
 CONFIG_VERSION = 1
-CONFIG_RELATIVE_PATH = Path(".northstar/config.json")
-TASKS_RELATIVE_PATH = Path(".northstar/tasks")
+CONFIG_RELATIVE_PATH = Path(".baloosh/config.json")
+TASKS_RELATIVE_PATH = Path(".baloosh/tasks")
 TASKS_IGNORE_RELATIVE_PATH = TASKS_RELATIVE_PATH / ".gitignore"
 DISABLED_RELATIVE_PATH = TASKS_RELATIVE_PATH / ".disabled"
 TASK_LOCK_RELATIVE_PATH = TASKS_RELATIVE_PATH / ".lock"
@@ -33,12 +33,12 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "checks": [],
 }
 
-NORTHSTAR_HOOK_GROUPS: dict[str, dict[str, Any]] = {
+BALOOSH_HOOK_GROUPS: dict[str, dict[str, Any]] = {
     "UserPromptSubmit": {
         "hooks": [
             {
                 "type": "command",
-                "command": "northstar hook UserPromptSubmit",
+                "command": "baloosh hook UserPromptSubmit",
                 "timeout": 10,
                 "statusMessage": "Preserving task intent",
             }
@@ -49,7 +49,7 @@ NORTHSTAR_HOOK_GROUPS: dict[str, dict[str, Any]] = {
         "hooks": [
             {
                 "type": "command",
-                "command": "northstar hook PreToolUse",
+                "command": "baloosh hook PreToolUse",
                 "timeout": 10,
                 "statusMessage": "Checking task grounding",
             }
@@ -59,7 +59,7 @@ NORTHSTAR_HOOK_GROUPS: dict[str, dict[str, Any]] = {
         "hooks": [
             {
                 "type": "command",
-                "command": "northstar hook Stop",
+                "command": "baloosh hook Stop",
                 "timeout": 600,
                 "statusMessage": "Reviewing completion",
             }
@@ -67,13 +67,13 @@ NORTHSTAR_HOOK_GROUPS: dict[str, dict[str, Any]] = {
     },
 }
 
-LEGACY_NORTHSTAR_HOOK_GROUPS: dict[str, tuple[dict[str, Any], ...]] = {
+LEGACY_BALOOSH_HOOK_GROUPS: dict[str, tuple[dict[str, Any], ...]] = {
     "UserPromptSubmit": (
         {
             "hooks": [
                 {
                     "type": "command",
-                    "command": "northstar hook UserPromptSubmit",
+                    "command": "baloosh hook UserPromptSubmit",
                     "timeout": 10,
                 }
             ]
@@ -85,7 +85,7 @@ LEGACY_NORTHSTAR_HOOK_GROUPS: dict[str, tuple[dict[str, Any], ...]] = {
             "hooks": [
                 {
                     "type": "command",
-                    "command": "northstar hook PreToolUse",
+                    "command": "baloosh hook PreToolUse",
                     "timeout": 10,
                 }
             ],
@@ -96,7 +96,7 @@ LEGACY_NORTHSTAR_HOOK_GROUPS: dict[str, tuple[dict[str, Any], ...]] = {
             "hooks": [
                 {
                     "type": "command",
-                    "command": "northstar hook Stop",
+                    "command": "baloosh hook Stop",
                     "timeout": 600,
                 }
             ]
@@ -105,7 +105,7 @@ LEGACY_NORTHSTAR_HOOK_GROUPS: dict[str, tuple[dict[str, Any], ...]] = {
             "hooks": [
                 {
                     "type": "command",
-                    "command": "northstar hook Stop",
+                    "command": "baloosh hook Stop",
                     "timeout": 30,
                 }
             ]
@@ -113,9 +113,9 @@ LEGACY_NORTHSTAR_HOOK_GROUPS: dict[str, tuple[dict[str, Any], ...]] = {
     )
 }
 
-NORTHSTAR_HOOK_COMMANDS = frozenset(
+BALOOSH_HOOK_COMMANDS = frozenset(
     handler["command"]
-    for group in NORTHSTAR_HOOK_GROUPS.values()
+    for group in BALOOSH_HOOK_GROUPS.values()
     for handler in group["hooks"]
 )
 
@@ -136,8 +136,8 @@ SUPPORTED_HOOK_EVENTS = frozenset(
 )
 
 
-class NorthstarError(Exception):
-    """An expected, actionable Northstar failure."""
+class BalooshError(Exception):
+    """An expected, actionable Baloosh failure."""
 
 
 @dataclass(frozen=True)
@@ -214,15 +214,15 @@ def repository_lock(repository: Repository) -> Iterator[None]:
     try:
         descriptor = os.open(path, flags, 0o600)
         if not stat.S_ISREG(os.fstat(descriptor).st_mode):
-            raise NorthstarError(f"expected a lock file at {path}")
+            raise BalooshError(f"expected a lock file at {path}")
         fcntl.flock(descriptor, fcntl.LOCK_EX)
-    except (OSError, NorthstarError) as error:
+    except (OSError, BalooshError) as error:
         if descriptor is not None:
             os.close(descriptor)
-        if isinstance(error, NorthstarError):
+        if isinstance(error, BalooshError):
             raise
-        raise NorthstarError(
-            f"cannot acquire Northstar repository lock {path}: {error}"
+        raise BalooshError(
+            f"cannot acquire Baloosh repository lock {path}: {error}"
         ) from error
 
     held[key] = (process_id, descriptor, 1)
@@ -310,11 +310,11 @@ def initialize(cwd: Path) -> InitResult:
             atomic_write(path, payload, mode=original.mode if original.existed else 0o644)
 
         action = f"verify {TASKS_RELATIVE_PATH} ignore rules"
-        task_probe = TASKS_RELATIVE_PATH / ".northstar-task.json"
+        task_probe = TASKS_RELATIVE_PATH / ".baloosh-task.json"
         if not _is_ignored(repository, task_probe):
-            raise NorthstarError(
+            raise BalooshError(
                 f"{TASKS_RELATIVE_PATH} is not ignored by Git; add an ignore rule "
-                "for Northstar task JSON files and run `northstar init` again"
+                "for Baloosh task JSON files and run `baloosh init` again"
             )
     except BaseException as error:
         rollback_errors = _rollback_initialization(
@@ -322,14 +322,14 @@ def initialize(cwd: Path) -> InitResult:
         )
         if rollback_errors:
             detail = "; ".join(rollback_errors)
-            raise NorthstarError(
+            raise BalooshError(
                 f"cannot {action}: {error}; initialization rollback was incomplete: "
                 f"{detail}"
             ) from error
-        if isinstance(error, NorthstarError):
+        if isinstance(error, BalooshError):
             raise
         if isinstance(error, OSError):
-            raise NorthstarError(f"cannot {action}: {error}") from error
+            raise BalooshError(f"cannot {action}: {error}") from error
         raise
 
     return InitResult(
@@ -351,38 +351,38 @@ def status(cwd: Path) -> tuple[Repository, Config]:
     for target in (config_path, hooks_path, codex_config_path):
         _validate_file_target(repository.root, target)
     if tasks_path.is_symlink():
-        raise NorthstarError(f"refusing to inspect symlinked path {tasks_path}")
+        raise BalooshError(f"refusing to inspect symlinked path {tasks_path}")
     _validate_codex_config(codex_config_path)
 
     if not config_path.is_file():
-        raise NorthstarError(
-            f"Northstar is not initialized in {repository.root}; run `northstar init`"
+        raise BalooshError(
+            f"Baloosh is not initialized in {repository.root}; run `baloosh init`"
         )
     config = load_config(config_path)
 
     if not hooks_path.is_file():
-        raise NorthstarError(
-            f"Northstar hook configuration is missing at {HOOKS_RELATIVE_PATH}; "
-            "run `northstar init`"
+        raise BalooshError(
+            f"Baloosh hook configuration is missing at {HOOKS_RELATIVE_PATH}; "
+            "run `baloosh init`"
         )
     hooks = _load_json_object(hooks_path, "Codex hook configuration")
-    _assert_northstar_hooks_installed(hooks, hooks_path)
+    _assert_baloosh_hooks_installed(hooks, hooks_path)
 
     if not tasks_path.is_dir():
-        raise NorthstarError(
-            f"Northstar task storage is missing at {TASKS_RELATIVE_PATH}; "
-            "run `northstar init`"
+        raise BalooshError(
+            f"Baloosh task storage is missing at {TASKS_RELATIVE_PATH}; "
+            "run `baloosh init`"
         )
-    task_probe = TASKS_RELATIVE_PATH / ".northstar-task.json"
+    task_probe = TASKS_RELATIVE_PATH / ".baloosh-task.json"
     if not _is_ignored(repository, task_probe):
-        raise NorthstarError(
-            f"{TASKS_RELATIVE_PATH} is not ignored by Git; run `northstar init`"
+        raise BalooshError(
+            f"{TASKS_RELATIVE_PATH} is not ignored by Git; run `baloosh init`"
         )
     return repository, config
 
 
-def northstar_is_enabled(repository: Repository) -> bool:
-    """Return whether repository hooks should enforce the Northstar protocol."""
+def baloosh_is_enabled(repository: Repository) -> bool:
+    """Return whether repository hooks should enforce the Baloosh protocol."""
 
     disabled_path = repository.root / DISABLED_RELATIVE_PATH
     _validate_file_target(repository.root, disabled_path)
@@ -390,7 +390,7 @@ def northstar_is_enabled(repository: Repository) -> bool:
 
 
 @locked_repository_operation
-def set_northstar_enabled(repository: Repository, *, enabled: bool) -> bool:
+def set_baloosh_enabled(repository: Repository, *, enabled: bool) -> bool:
     """Persist the repository-local hook mode and return whether it changed."""
 
     disabled_path = repository.root / DISABLED_RELATIVE_PATH
@@ -399,7 +399,7 @@ def set_northstar_enabled(repository: Repository, *, enabled: bool) -> bool:
     if currently_enabled == enabled:
         return False
     if not enabled:
-        atomic_write(disabled_path, b"Northstar hooks disabled locally.\n")
+        atomic_write(disabled_path, b"Baloosh hooks disabled locally.\n")
         return True
 
     try:
@@ -410,7 +410,7 @@ def set_northstar_enabled(repository: Repository, *, enabled: bool) -> bool:
         finally:
             os.close(directory_descriptor)
     except OSError as error:
-        raise NorthstarError(f"cannot enable Northstar: {error}") from error
+        raise BalooshError(f"cannot enable Baloosh: {error}") from error
     return True
 
 
@@ -425,7 +425,7 @@ def current_commit(repository: Repository) -> str:
     commit = result.stdout.strip()
     if result.returncode != 0 or not commit:
         detail = result.stderr.strip() or "Git did not report HEAD"
-        raise NorthstarError(f"could not inspect the starting commit: {detail}")
+        raise BalooshError(f"could not inspect the starting commit: {detail}")
     return commit
 
 
@@ -453,7 +453,7 @@ def working_tree_is_clean(
     )
     if result.returncode != 0:
         detail = result.stderr.strip() or "unknown Git error"
-        raise NorthstarError(f"could not inspect the working tree: {detail}")
+        raise BalooshError(f"could not inspect the working tree: {detail}")
     if not result.stdout:
         return True
     artifacts = frozenset(check_artifacts)
@@ -471,17 +471,17 @@ def working_tree_is_clean(
 def discover_repository(cwd: Path) -> Repository:
     git_executable = shutil.which("git")
     if git_executable is None:
-        raise NorthstarError("Git is required but was not found on PATH")
+        raise BalooshError("Git is required but was not found on PATH")
 
     root_result = _run(
         [git_executable, "rev-parse", "--show-toplevel"], cwd=cwd, timeout=10
     )
     if root_result.returncode != 0:
-        raise NorthstarError(f"{cwd} is not inside a Git working tree")
+        raise BalooshError(f"{cwd} is not inside a Git working tree")
 
     root_text = root_result.stdout.strip()
     if not root_text:
-        raise NorthstarError("Git did not report a repository root")
+        raise BalooshError("Git did not report a repository root")
     root = Path(root_text).resolve()
 
     commit_result = _run(
@@ -490,48 +490,48 @@ def discover_repository(cwd: Path) -> Repository:
         timeout=10,
     )
     if commit_result.returncode != 0:
-        raise NorthstarError(
-            f"{root} has no initial commit; create one before initializing Northstar"
+        raise BalooshError(
+            f"{root} has no initial commit; create one before initializing Baloosh"
         )
 
     return Repository(root=root, git_executable=git_executable)
 
 
 def load_config(path: Path) -> Config:
-    data = _load_json_object(path, "Northstar configuration")
+    data = _load_json_object(path, "Baloosh configuration")
     return parse_config(data, path)
 
 
 def parse_config(data: dict[str, Any], path: Path) -> Config:
     unknown_fields = sorted(set(data) - {"version", "checks"})
     if unknown_fields:
-        raise NorthstarError(
+        raise BalooshError(
             f"unsupported field(s) in {path}: {', '.join(unknown_fields)}"
         )
 
     version = data.get("version")
     if isinstance(version, bool) or not isinstance(version, int):
-        raise NorthstarError(f"{path} must contain an integer `version`")
+        raise BalooshError(f"{path} must contain an integer `version`")
     if version != CONFIG_VERSION:
-        raise NorthstarError(
-            f"unsupported Northstar config version {version} in {path}; "
+        raise BalooshError(
+            f"unsupported Baloosh config version {version} in {path}; "
             f"this build supports version {CONFIG_VERSION}"
         )
 
     raw_checks = data.get("checks")
     if not isinstance(raw_checks, list):
-        raise NorthstarError(f"{path} must contain a `checks` array")
+        raise BalooshError(f"{path} must contain a `checks` array")
 
     checks: list[Check] = []
     for index, raw_check in enumerate(raw_checks):
         label = f"{path} checks[{index}]"
         if not isinstance(raw_check, dict):
-            raise NorthstarError(f"{label} must be an object")
+            raise BalooshError(f"{label} must be an object")
         unknown_check_fields = sorted(
             set(raw_check) - {"command", "timeout_seconds"}
         )
         if unknown_check_fields:
-            raise NorthstarError(
+            raise BalooshError(
                 f"unsupported field(s) in {label}: "
                 + ", ".join(unknown_check_fields)
             )
@@ -542,13 +542,13 @@ def parse_config(data: dict[str, Any], path: Path) -> Config:
             or not command
             or any(not isinstance(part, str) or not part for part in command)
         ):
-            raise NorthstarError(
+            raise BalooshError(
                 f"{label}.command must be a non-empty array of non-empty strings"
             )
 
         timeout = raw_check.get("timeout_seconds")
         if isinstance(timeout, bool) or not isinstance(timeout, int) or timeout <= 0:
-            raise NorthstarError(
+            raise BalooshError(
                 f"{label}.timeout_seconds must be a positive integer"
             )
         checks.append(Check(tuple(command), timeout))
@@ -590,13 +590,13 @@ def atomic_write(path: Path, payload: bytes, *, mode: int = 0o644) -> None:
 def _verify_codex() -> None:
     codex_executable = shutil.which("codex")
     if codex_executable is None:
-        raise NorthstarError(
+        raise BalooshError(
             "Codex is required but was not found on PATH; install Codex and retry"
         )
     result = _run([codex_executable, "--version"], cwd=Path.cwd(), timeout=10)
     if result.returncode != 0:
         detail = result.stderr.strip() or result.stdout.strip() or "unknown error"
-        raise NorthstarError(f"Codex is not usable: {detail}")
+        raise BalooshError(f"Codex is not usable: {detail}")
 
 
 def _validate_codex_config(path: Path) -> None:
@@ -605,12 +605,12 @@ def _validate_codex_config(path: Path) -> None:
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, tomllib.TOMLDecodeError) as error:
-        raise NorthstarError(f"cannot read Codex configuration {path}: {error}") from error
+        raise BalooshError(f"cannot read Codex configuration {path}: {error}") from error
 
     if "hooks" in data:
-        raise NorthstarError(
+        raise BalooshError(
             f"{path} already defines inline hooks. Move them to "
-            f"{HOOKS_RELATIVE_PATH} before running `northstar init` so Codex has "
+            f"{HOOKS_RELATIVE_PATH} before running `baloosh init` so Codex has "
             "one hook source in this repository layer"
         )
 
@@ -618,8 +618,8 @@ def _validate_codex_config(path: Path) -> None:
     if isinstance(features, dict) and (
         features.get("hooks") is False or features.get("codex_hooks") is False
     ):
-        raise NorthstarError(
-            f"hooks are disabled in {path}; enable them before running `northstar init`"
+        raise BalooshError(
+            f"hooks are disabled in {path}; enable them before running `baloosh init`"
         )
 
 
@@ -628,7 +628,7 @@ def _prepare_hooks(path: Path) -> bytes | None:
         data = _load_json_object(path, "Codex hook configuration")
     else:
         data = {
-            "description": "Northstar repository hooks.",
+            "description": "Baloosh repository hooks.",
             "hooks": {},
         }
 
@@ -638,19 +638,19 @@ def _prepare_hooks(path: Path) -> bytes | None:
     elif isinstance(raw_hooks := data["hooks"], dict):
         hooks = raw_hooks
     else:
-        raise NorthstarError(f"{path} must contain a `hooks` object")
+        raise BalooshError(f"{path} must contain a `hooks` object")
 
     changed = not path.exists()
     if _upgrade_known_hooks(hooks):
         changed = True
     _assert_no_hook_collisions(hooks, path)
-    for event, desired_group in NORTHSTAR_HOOK_GROUPS.items():
+    for event, desired_group in BALOOSH_HOOK_GROUPS.items():
         raw_groups = hooks.get(event)
         if raw_groups is None:
             raw_groups = []
             hooks[event] = raw_groups
         if not isinstance(raw_groups, list):
-            raise NorthstarError(f"{path} hooks.{event} must be an array")
+            raise BalooshError(f"{path} hooks.{event} must be an array")
         if desired_group not in raw_groups:
             raw_groups.append(desired_group)
             changed = True
@@ -659,14 +659,14 @@ def _prepare_hooks(path: Path) -> bytes | None:
 
 
 def _upgrade_known_hooks(hooks: dict[str, Any]) -> bool:
-    """Upgrade exact prior Northstar-owned hook groups without touching user hooks."""
+    """Upgrade exact prior Baloosh-owned hook groups without touching user hooks."""
 
     changed = False
-    for event, legacy_groups in LEGACY_NORTHSTAR_HOOK_GROUPS.items():
+    for event, legacy_groups in LEGACY_BALOOSH_HOOK_GROUPS.items():
         raw_groups = hooks.get(event)
         if not isinstance(raw_groups, list):
             continue
-        desired = NORTHSTAR_HOOK_GROUPS[event]
+        desired = BALOOSH_HOOK_GROUPS[event]
         for index, group in enumerate(raw_groups):
             if group in legacy_groups:
                 if desired in raw_groups:
@@ -681,77 +681,77 @@ def _upgrade_known_hooks(hooks: dict[str, Any]) -> bool:
 def _assert_no_hook_collisions(hooks: dict[str, Any], path: Path) -> None:
     desired_by_command = {
         command: (event, group)
-        for event, group in NORTHSTAR_HOOK_GROUPS.items()
+        for event, group in BALOOSH_HOOK_GROUPS.items()
         for command in (handler["command"] for handler in group["hooks"])
     }
     found_commands: list[str] = []
 
     for event, raw_groups in hooks.items():
         if event not in SUPPORTED_HOOK_EVENTS:
-            raise NorthstarError(
+            raise BalooshError(
                 f"{path} contains unsupported hook event {event!r}; "
-                "update Northstar or remove that event before retrying"
+                "update Baloosh or remove that event before retrying"
             )
         if not isinstance(raw_groups, list):
-            raise NorthstarError(f"{path} hooks.{event} must be an array")
+            raise BalooshError(f"{path} hooks.{event} must be an array")
         for group in raw_groups:
             if not isinstance(group, dict):
-                raise NorthstarError(f"{path} hooks.{event} entries must be objects")
+                raise BalooshError(f"{path} hooks.{event} entries must be objects")
             handlers = group.get("hooks")
             if not isinstance(handlers, list):
-                raise NorthstarError(
+                raise BalooshError(
                     f"{path} hooks.{event} entries must contain a `hooks` array"
                 )
             for handler in handlers:
                 if not isinstance(handler, dict):
-                    raise NorthstarError(
+                    raise BalooshError(
                         f"{path} hooks.{event} handlers must be objects"
                     )
                 command = handler.get("command")
-                if command in NORTHSTAR_HOOK_COMMANDS:
+                if command in BALOOSH_HOOK_COMMANDS:
                     desired_event, desired_group = desired_by_command[command]
                     if event != desired_event or group != desired_group:
-                        raise NorthstarError(
-                            f"{path} contains a changed Northstar command `{command}` "
+                        raise BalooshError(
+                            f"{path} contains a changed Baloosh command `{command}` "
                             f"under hooks.{event}; restore or remove that entry before "
-                            "running `northstar init`"
+                            "running `baloosh init`"
                         )
                     found_commands.append(command)
 
     if len(found_commands) != len(set(found_commands)):
-        raise NorthstarError(
-            f"{path} contains duplicate Northstar hook commands; remove the duplicates "
-            "and run `northstar init` again"
+        raise BalooshError(
+            f"{path} contains duplicate Baloosh hook commands; remove the duplicates "
+            "and run `baloosh init` again"
         )
 
 
-def _assert_northstar_hooks_installed(data: dict[str, Any], path: Path) -> None:
+def _assert_baloosh_hooks_installed(data: dict[str, Any], path: Path) -> None:
     hooks = data.get("hooks")
     if not isinstance(hooks, dict):
-        raise NorthstarError(f"{path} must contain a `hooks` object")
+        raise BalooshError(f"{path} must contain a `hooks` object")
     _assert_no_hook_collisions(hooks, path)
-    for event, desired_group in NORTHSTAR_HOOK_GROUPS.items():
+    for event, desired_group in BALOOSH_HOOK_GROUPS.items():
         groups = hooks.get(event)
         if not isinstance(groups, list) or desired_group not in groups:
-            raise NorthstarError(
-                f"Northstar's {event} hook is missing or changed in {path}; "
-                "run `northstar init`"
+            raise BalooshError(
+                f"Baloosh's {event} hook is missing or changed in {path}; "
+                "run `baloosh init`"
             )
 
 
 def _prepare_tasks_ignore(
     repository: Repository, path: Path
 ) -> bytes | None:
-    task_probe = TASKS_RELATIVE_PATH / ".northstar-task.json"
+    task_probe = TASKS_RELATIVE_PATH / ".baloosh-task.json"
     if path.exists():
         try:
             path.read_text(encoding="utf-8")
         except (OSError, UnicodeError) as error:
-            raise NorthstarError(f"cannot read {path}: {error}") from error
+            raise BalooshError(f"cannot read {path}: {error}") from error
         if not _is_ignored(repository, task_probe):
-            raise NorthstarError(
-                f"{path} does not ignore Northstar task JSON files; update it or "
-                "remove it, then run `northstar init` again"
+            raise BalooshError(
+                f"{path} does not ignore Baloosh task JSON files; update it or "
+                "remove it, then run `baloosh init` again"
             )
         return None
 
@@ -764,8 +764,8 @@ def _refuse_ignored_tracked_file(
     repository: Repository, relative_path: Path
 ) -> None:
     if _is_ignored(repository, relative_path):
-        raise NorthstarError(
-            f"{relative_path} is ignored by Git, but Northstar needs it tracked; "
+        raise BalooshError(
+            f"{relative_path} is ignored by Git, but Baloosh needs it tracked; "
             "adjust the repository's ignore rules and retry"
         )
 
@@ -788,7 +788,7 @@ def _is_ignored(repository: Repository, relative_path: Path) -> bool:
     if result.returncode == 1:
         return False
     detail = result.stderr.strip() or "unknown Git error"
-    raise NorthstarError(f"could not inspect Git ignore rules: {detail}")
+    raise BalooshError(f"could not inspect Git ignore rules: {detail}")
 
 
 def _validate_file_target(root: Path, path: Path) -> None:
@@ -797,23 +797,23 @@ def _validate_file_target(root: Path, path: Path) -> None:
     for index, part in enumerate(relative.parts):
         current /= part
         if current.is_symlink():
-            raise NorthstarError(f"refusing to manage symlinked path {current}")
+            raise BalooshError(f"refusing to manage symlinked path {current}")
         if not current.exists():
             continue
         is_target = index == len(relative.parts) - 1
         if is_target and not current.is_file():
-            raise NorthstarError(f"expected a file at {current}")
+            raise BalooshError(f"expected a file at {current}")
         if not is_target and not current.is_dir():
-            raise NorthstarError(f"expected a directory at {current}")
+            raise BalooshError(f"expected a directory at {current}")
 
 
 def _load_json_object(path: Path, label: str) -> dict[str, Any]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as error:
-        raise NorthstarError(f"cannot read {label} {path}: {error}") from error
+        raise BalooshError(f"cannot read {label} {path}: {error}") from error
     if not isinstance(data, dict):
-        raise NorthstarError(f"{label} {path} must contain a JSON object")
+        raise BalooshError(f"{label} {path} must contain a JSON object")
     return data
 
 
@@ -832,7 +832,7 @@ def _capture_init_file(path: Path) -> _InitFileState:
             mode=stat.S_IMODE(metadata.st_mode),
         )
     except OSError as error:
-        raise NorthstarError(f"cannot preserve pre-init state for {path}: {error}") from error
+        raise BalooshError(f"cannot preserve pre-init state for {path}: {error}") from error
 
 
 def _rollback_initialization(
@@ -862,7 +862,7 @@ def _rollback_initialization(
                 atomic_write(path, original.content, mode=original.mode)
             else:
                 path.unlink(missing_ok=True)
-        except (OSError, NorthstarError) as error:
+        except (OSError, BalooshError) as error:
             errors.append(f"could not restore {path}: {error}")
     for directory in reversed(created_directories):
         try:
@@ -888,4 +888,4 @@ def _run(
             check=False,
         )
     except (OSError, subprocess.TimeoutExpired) as error:
-        raise NorthstarError(f"could not run {shlex.join(command)}: {error}") from error
+        raise BalooshError(f"could not run {shlex.join(command)}: {error}") from error

@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from northstar.admission import (
+from baloosh.admission import (
     MAX_CHECK_OUTPUT_BYTES,
     MAX_DIFF_BYTES,
     MAX_UNTRACKED_CONTENT_BYTES,
@@ -20,16 +20,16 @@ from northstar.admission import (
     run_check,
     snapshot_repository,
 )
-from northstar.core import (
+from baloosh.core import (
     CONFIG_RELATIVE_PATH,
     Check,
     Config,
-    NorthstarError,
+    BalooshError,
     initialize,
     status,
 )
-from northstar.hooks import handle_hook
-from northstar.tasks import (
+from baloosh.hooks import handle_hook
+from baloosh.tasks import (
     ADMISSION_ADMITTED,
     ADMISSION_WITHHELD,
     CHECK_AMBIGUOUS,
@@ -49,15 +49,15 @@ class AdmissionTestCase(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
         self.git("init", "--quiet")
-        self.git("config", "user.email", "northstar@example.test")
-        self.git("config", "user.name", "Northstar Tests")
+        self.git("config", "user.email", "baloosh@example.test")
+        self.git("config", "user.name", "Baloosh Tests")
         (self.root / "README.md").write_text("fixture\n", encoding="utf-8")
         self.git("add", "README.md")
         self.git("commit", "--quiet", "-m", "Initial commit")
-        with mock.patch("northstar.core._verify_codex"):
+        with mock.patch("baloosh.core._verify_codex"):
             initialize(self.root)
-        self.git("add", ".codex/hooks.json", ".northstar/config.json")
-        self.git("commit", "--quiet", "-m", "Initialize Northstar")
+        self.git("add", ".codex/hooks.json", ".baloosh/config.json")
+        self.git("commit", "--quiet", "-m", "Initialize Baloosh")
         self.repository, self.config = status(self.root)
 
     def git(self, *arguments: str) -> subprocess.CompletedProcess[str]:
@@ -157,11 +157,11 @@ class SnapshotAndCheckTests(AdmissionTestCase):
 
         first_content = "b" * size + "\n"
         large_path.write_text(first_content, encoding="utf-8")
-        with mock.patch("northstar.admission.MAX_DIFF_BYTES", 64):
+        with mock.patch("baloosh.admission.MAX_DIFF_BYTES", 64):
             first = snapshot_repository(self.repository, starting_commit)
         second_content = first_content[: size // 2] + "c" + first_content[size // 2 + 1 :]
         large_path.write_text(second_content, encoding="utf-8")
-        with mock.patch("northstar.admission.MAX_DIFF_BYTES", 64):
+        with mock.patch("baloosh.admission.MAX_DIFF_BYTES", 64):
             second = snapshot_repository(self.repository, starting_commit)
 
         self.assertTrue(first.tracked_diff_truncated)
@@ -212,9 +212,9 @@ class SnapshotAndCheckTests(AdmissionTestCase):
         starting_commit = self.git("rev-parse", "HEAD").stdout.strip()
         (self.root / "changing.txt").write_bytes(b"initial content")
 
-        with mock.patch("northstar.admission._metadata_changed", return_value=True):
+        with mock.patch("baloosh.admission._metadata_changed", return_value=True):
             with self.assertRaisesRegex(
-                NorthstarError, "untracked file changed while it was inspected"
+                BalooshError, "untracked file changed while it was inspected"
             ):
                 snapshot_repository(self.repository, starting_commit)
 
@@ -226,7 +226,7 @@ class SnapshotAndCheckTests(AdmissionTestCase):
             )
         task = load_task(self.repository, "session-1")
 
-        with mock.patch("northstar.admission.MAX_UNTRACKED_FILES", 2):
+        with mock.patch("baloosh.admission.MAX_UNTRACKED_FILES", 2):
             updated, evidence = collect_evidence(
                 self.repository, self.config, task, proposed_final_message="Done"
             )
@@ -433,7 +433,7 @@ class CheckArtifactStopTests(AdmissionTestCase):
 
         self.assertTrue(self.bytecode_files(), "the check did not generate bytecode")
         self.assertEqual(review["decision"], "block")
-        self.assertIn("northstar_admission_packet", review["reason"])
+        self.assertIn("baloosh_admission_packet", review["reason"])
         reviewed = load_task(self.repository, "session-1")
         assert reviewed.evidence is not None
         self.assertEqual(reviewed.evidence.checks[0].state, CHECK_CONFIRMED_SUCCESS)
@@ -536,7 +536,7 @@ class CheckArtifactStopTests(AdmissionTestCase):
 
         self.assertTrue(self.bytecode_files(), "the check did not generate bytecode")
         self.assertEqual(response["decision"], "block")
-        self.assertNotIn("northstar_admission_packet", response["reason"])
+        self.assertNotIn("baloosh_admission_packet", response["reason"])
         self.assertIn(CHECK_NOT_VERIFIED, response["reason"])
         task = load_task(self.repository, "session-1")
         self.assertEqual(task.check_artifacts, ())
@@ -551,7 +551,7 @@ class StopAdmissionTests(AdmissionTestCase):
         review = self.stop(active=False)
 
         self.assertEqual(review["decision"], "block")
-        self.assertIn("northstar_admission_packet", review["reason"])
+        self.assertIn("baloosh_admission_packet", review["reason"])
         task = load_task(self.repository, "session-1")
         assert task.evidence is not None
         record_agent_admission(
@@ -593,7 +593,7 @@ class StopAdmissionTests(AdmissionTestCase):
         response = self.stop(active=True, message=changed_message)
 
         self.assertEqual(response["decision"], "block")
-        self.assertIn("northstar_admission_packet", response["reason"])
+        self.assertIn("baloosh_admission_packet", response["reason"])
         refreshed = load_task(self.repository, "session-1")
         assert refreshed.evidence is not None
         self.assertEqual(refreshed.evidence.proposed_final_message, changed_message)
@@ -781,7 +781,7 @@ class StopAdmissionTests(AdmissionTestCase):
 
         self.assertEqual(response["decision"], "block")
         self.assertIn(CHECK_CONFIRMED_FAILURE, response["reason"])
-        self.assertNotIn("northstar_admission_packet", response["reason"])
+        self.assertNotIn("baloosh_admission_packet", response["reason"])
         task = load_task(self.repository, "session-1")
         self.assertIsNone(task.admission)
         self.assertEqual(task.stop_blocker.kind, "deterministic_evidence")
@@ -823,7 +823,7 @@ class StopAdmissionTests(AdmissionTestCase):
         repaired = self.stop(active=True)
 
         self.assertEqual(repaired["decision"], "block")
-        self.assertIn("northstar_admission_packet", repaired["reason"])
+        self.assertIn("baloosh_admission_packet", repaired["reason"])
         task = load_task(self.repository, "session-1")
         self.assertIsNone(task.admission)
         self.assertEqual(task.stop_blocker.kind, "missing_admission_record")

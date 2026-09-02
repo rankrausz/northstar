@@ -1,6 +1,6 @@
 # Frozen task-state fixtures
 
-These files preserve representative JSON shapes written by historical Northstar
+These files preserve representative JSON shapes written by historical Baloosh
 task-state versions. They are intentionally independent of the current writer.
 
 Do not rewrite an older fixture when task state evolves. Compatibility tests

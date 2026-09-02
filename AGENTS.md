@@ -1,8 +1,8 @@
 # AGENTS.md
 
-Read `NORTHSTAR.md` before substantial work. Read `V0.md` when present for current scope.
+Read `BALOOSH.md` before substantial work. Read `V0.md` when present for current scope.
 
-Northstar is being dogfooded while it is built. The user should normally need to express only the desired outcome.
+Baloosh is being dogfooded while it is built. The user should normally need to express only the desired outcome.
 
 * Preserve the user's actual goal and explicit constraints. Do not invent requirements.
 * Investigate the repository and make ordinary engineering decisions yourself. Do not ask the user how to implement something.
@@ -16,4 +16,4 @@ Northstar is being dogfooded while it is built. The user should normally need to
 * Never claim something is verified without evidence.
 * Do not build capabilities outside `V0.md` merely because they appear in the long-term charter.
 
-If Codex behavior reveals a real Northstar failure mode—such as an unnecessary question, missed decision, violated constraint, unexpected scope, or false completion—record it briefly in `DOGFOOD.md`.
+If Codex behavior reveals a real Baloosh failure mode—such as an unnecessary question, missed decision, violated constraint, unexpected scope, or false completion—record it briefly in `DOGFOOD.md`.

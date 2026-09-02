@@ -1,15 +1,15 @@
-"""Compatibility facade for Northstar's task-state implementation.
+"""Compatibility facade for Baloosh's task-state implementation.
 
 The public imports used by the CLI, hooks, admission code, and tests remain here.
 Implementation responsibilities live in focused task_* modules.
 """
 
-from northstar.core import NorthstarError, atomic_write
-from northstar.protocol import (
+from baloosh.core import BalooshError, atomic_write
+from baloosh.protocol import (
     decision_message_problems,
     render_decision_message,
 )
-from northstar.task_codec import (
+from baloosh.task_codec import (
     decode_task,
     encode_task,
     parse_decision_packet,
@@ -17,7 +17,7 @@ from northstar.task_codec import (
     parse_task,
     validate_task,
 )
-from northstar.task_lifecycle import (
+from baloosh.task_lifecycle import (
     clear_stop_blocker,
     lightweight_repository_changed,
     open_decision,
@@ -30,7 +30,7 @@ from northstar.task_lifecycle import (
     store_evidence,
     store_terminal_withheld,
 )
-from northstar.task_models import (
+from baloosh.task_models import (
     ADMISSION_ADMITTED,
     ADMISSION_FIELDS,
     ADMISSION_STATES,
@@ -67,7 +67,7 @@ from northstar.task_models import (
     UntrackedFileEvidence,
     UserMessage,
 )
-from northstar.task_store import (
+from baloosh.task_store import (
     BYPASSED_TASKS_RELATIVE_PATH,
     COMPLETED_TASKS_RELATIVE_PATH,
     MalformedTaskRecord,

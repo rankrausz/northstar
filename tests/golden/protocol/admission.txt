@@ -1,6 +1,6 @@
-Northstar withheld completion pending semantic admission. Review the packet only for: goal and explicit constraints; non-goals or unexpected scope; consistency with every resolved decision and no unapproved human-owned decision; sufficient, successful configured checks; obvious local quality regressions; and a brief natural completion handoff that leads with the outcome, gives only needed detail, says what happens next, and does so without delegating checks, review, or committing back to the user.
+Baloosh withheld completion pending semantic admission. Review the packet only for: goal and explicit constraints; non-goals or unexpected scope; consistency with every resolved decision and no unapproved human-owned decision; sufficient, successful configured checks; obvious local quality regressions; and a brief natural completion handoff that leads with the outcome, gives only needed detail, says what happens next, and does so without delegating checks, review, or committing back to the user.
 
-<northstar_admission_packet>
+<baloosh_admission_packet>
 {
   "original_prompt": "Implement recurring bookings",
   "user_messages": [
@@ -31,6 +31,6 @@ Northstar withheld completion pending semantic admission. Review the packet only
   "configured_checks": [],
   "proposed_final_message": "Done — recurring bookings are ready."
 }
-</northstar_admission_packet>
+</baloosh_admission_packet>
 
-Send `{"fingerprint":"<string>","status":"<admitted|withheld>","reasons":["<string>"]}` to `northstar admission record --session-id session-1` using fingerprint `feedface` and non-empty reasons. If withheld, repair fixable problems without asking the user and retry. `check_artifacts` lists untracked files the configured checks generated while running; they are attributed to those commands rather than to the change under review, and are already excluded from the fingerprint, so they need no cleanup or ignore rule. Any other repository edit invalidates this review.
+Send `{"fingerprint":"<string>","status":"<admitted|withheld>","reasons":["<string>"]}` to `baloosh admission record --session-id session-1` using fingerprint `feedface` and non-empty reasons. If withheld, repair fixable problems without asking the user and retry. `check_artifacts` lists untracked files the configured checks generated while running; they are attributed to those commands rather than to the change under review, and are already excluded from the fingerprint, so they need no cleanup or ignore rule. Any other repository edit invalidates this review.

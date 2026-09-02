@@ -9,8 +9,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from northstar.core import initialize, status
-from northstar.tasks import (
+from baloosh.core import initialize, status
+from baloosh.tasks import (
     LIFECYCLE_IMPLEMENTATION,
     LIFECYCLE_LIGHTWEIGHT,
     PHASE_AWAITING_DECISION,
@@ -20,7 +20,7 @@ from northstar.tasks import (
     PHASE_RESOLVING_DECISION,
     SUPPORTED_TASK_VERSIONS,
     TASK_VERSION,
-    NorthstarError,
+    BalooshError,
     encode_task,
     load_active_task,
     load_lightweight_tasks,
@@ -40,7 +40,7 @@ def _promote_in_process(root, barrier, results, session_id, intent) -> None:
         task, _changed = record_intent(
             repository, session_id=session_id, data=intent
         )
-    except NorthstarError as error:
+    except BalooshError as error:
         results.put(("error", session_id, str(error)))
     else:
         results.put(("promoted", task.session_id, ""))
@@ -58,7 +58,7 @@ def _append_message_in_process(
             turn_id=turn_id,
             prompt=prompt,
         )
-    except NorthstarError as error:
+    except BalooshError as error:
         results.put(("error", turn_id, str(error)))
     else:
         results.put(("recorded", turn_id, ""))
@@ -73,7 +73,7 @@ def _open_decision_in_process(
         task, _changed = open_decision(
             repository, session_id=session_id, data=packet
         )
-    except NorthstarError as error:
+    except BalooshError as error:
         results.put(("error", packet["decision"], str(error)))
     else:
         assert task.pending_decision is not None
@@ -86,15 +86,15 @@ class TaskTestCase(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.root = Path(temporary.name).resolve()
         self.git("init", "--quiet")
-        self.git("config", "user.email", "northstar@example.test")
-        self.git("config", "user.name", "Northstar Tests")
+        self.git("config", "user.email", "baloosh@example.test")
+        self.git("config", "user.name", "Baloosh Tests")
         (self.root / "README.md").write_text("fixture\n", encoding="utf-8")
         self.git("add", "README.md")
         self.git("commit", "--quiet", "-m", "Initial commit")
-        with mock.patch("northstar.core._verify_codex"):
+        with mock.patch("baloosh.core._verify_codex"):
             initialize(self.root)
-        self.git("add", ".codex/hooks.json", ".northstar/config.json")
-        self.git("commit", "--quiet", "-m", "Initialize Northstar")
+        self.git("add", ".codex/hooks.json", ".baloosh/config.json")
+        self.git("commit", "--quiet", "-m", "Initialize Baloosh")
         self.repository, _ = status(self.root)
 
     def git(self, *arguments: str) -> subprocess.CompletedProcess[str]:
@@ -175,7 +175,7 @@ class TaskStateTests(TaskTestCase):
         self.assertTrue(created)
         self.assertFalse(task.working_tree_clean)
         self.assertEqual(task.lifecycle, LIFECYCLE_LIGHTWEIGHT)
-        with self.assertRaisesRegex(NorthstarError, "working tree is dirty"):
+        with self.assertRaisesRegex(BalooshError, "working tree is dirty"):
             record_intent(
                 self.repository, session_id="session-1", data=self.intent()
             )
@@ -254,7 +254,7 @@ class TaskStateTests(TaskTestCase):
             prompt="Implement another feature",
         )
 
-        with self.assertRaisesRegex(NorthstarError, "already occupies"):
+        with self.assertRaisesRegex(BalooshError, "already occupies"):
             record_intent(
                 self.repository, session_id="session-2", data=self.intent()
             )
@@ -404,10 +404,10 @@ class TaskStateTests(TaskTestCase):
 
         with (
             mock.patch(
-                "northstar.task_store.atomic_write",
+                "baloosh.task_store.atomic_write",
                 side_effect=OSError("simulated write failure"),
             ),
-            self.assertRaisesRegex(NorthstarError, "cannot write"),
+            self.assertRaisesRegex(BalooshError, "cannot write"),
         ):
             record_intent(
                 self.repository, session_id="session-1", data=self.intent()
@@ -427,7 +427,7 @@ class TaskStateTests(TaskTestCase):
         invalid = self.intent()
         invalid["implementation"] = "Use a service layer"
 
-        with self.assertRaisesRegex(NorthstarError, "exactly the four V0 fields"):
+        with self.assertRaisesRegex(BalooshError, "exactly the four V0 fields"):
             record_intent(
                 self.repository, session_id="session-1", data=invalid
             )
@@ -498,7 +498,7 @@ class TaskStateTests(TaskTestCase):
         data["future_field"] = True
         path.write_text(json.dumps(data), encoding="utf-8")
 
-        with self.assertRaisesRegex(NorthstarError, "malformed task state"):
+        with self.assertRaisesRegex(BalooshError, "malformed task state"):
             load_task(self.repository, "session-1")
 
         self.assertTrue(json.loads(path.read_text(encoding="utf-8"))["future_field"])
@@ -547,7 +547,7 @@ class TaskStateTests(TaskTestCase):
         assert task.pending_decision is not None
         self.assertEqual(task.pending_decision.response, response)
         self.assertEqual(task.pending_decision.response_turn_id, "turn-2")
-        with self.assertRaisesRegex(NorthstarError, "resolve"):
+        with self.assertRaisesRegex(BalooshError, "resolve"):
             record_intent(
                 self.repository, session_id="session-1", data=self.intent()
             )
@@ -585,7 +585,7 @@ class TaskStateTests(TaskTestCase):
         incomplete = self.decision_packet()
         incomplete.pop("recommendation")
 
-        with self.assertRaisesRegex(NorthstarError, "exactly"):
+        with self.assertRaisesRegex(BalooshError, "exactly"):
             open_decision(
                 self.repository, session_id="session-1", data=incomplete
             )
@@ -597,7 +597,7 @@ class TaskStateTests(TaskTestCase):
         )
         different = self.decision_packet()
         different["decision"] = "Should recurrence default to weekly?"
-        with self.assertRaisesRegex(NorthstarError, "one active human decision"):
+        with self.assertRaisesRegex(BalooshError, "one active human decision"):
             open_decision(
                 self.repository, session_id="session-1", data=different
             )
@@ -660,7 +660,7 @@ class TaskStateTests(TaskTestCase):
                         self.repository,
                         session_id=session_id,
                         turn_id="post-upgrade-turn",
-                        prompt="Continue with the current Northstar version.",
+                        prompt="Continue with the current Baloosh version.",
                     )
                     self.assertFalse(created)
                     self.assertEqual(updated.version, TASK_VERSION)

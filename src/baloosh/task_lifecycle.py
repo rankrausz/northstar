@@ -1,4 +1,4 @@
-"""Task lifecycle transitions for Northstar V0."""
+"""Task lifecycle transitions for Baloosh V0."""
 
 from __future__ import annotations
 
@@ -6,16 +6,16 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from northstar.core import (
-    NorthstarError,
+from baloosh.core import (
+    BalooshError,
     Repository,
     current_commit,
     locked_repository_operation,
     working_tree_is_clean,
 )
-from northstar.task_codec import parse_decision_packet, parse_intent
-from northstar.task_history import append_event
-from northstar.task_models import (
+from baloosh.task_codec import parse_decision_packet, parse_intent
+from baloosh.task_history import append_event
+from baloosh.task_models import (
     ADMISSION_ADMITTED,
     ADMISSION_WITHHELD,
     DECISION_RESOLUTION_FIELDS,
@@ -37,7 +37,7 @@ from northstar.task_models import (
     StopBlocker,
     UserMessage,
 )
-from northstar.task_store import (
+from baloosh.task_store import (
     archive_completed_task,
     load_active_task,
     load_task,
@@ -56,18 +56,18 @@ def start_or_update_task(
     _validate_identifier(session_id, "session_id")
     _validate_identifier(turn_id, "turn_id")
     if not isinstance(prompt, str):
-        raise NorthstarError("hook field `prompt` must be a string")
+        raise BalooshError("hook field `prompt` must be a string")
     if task_path(repository, session_id).exists():
         task = load_task(repository, session_id)
         for message in task.user_messages:
             if message.turn_id == turn_id:
                 if message.prompt != prompt:
-                    raise NorthstarError(
+                    raise BalooshError(
                         f"turn {turn_id!r} was already recorded with different text"
                     )
                 return task, False
         if task.pending_decision is not None and task.pending_decision.response is not None:
-            raise NorthstarError(
+            raise BalooshError(
                 "the pending decision already has a user response; record its "
                 "resolution before accepting another message"
             )
@@ -96,7 +96,7 @@ def start_or_update_task(
 
     message = UserMessage(turn_id=turn_id, prompt=prompt)
     starting_commit = current_commit(repository)
-    from northstar.admission import snapshot_repository
+    from baloosh.admission import snapshot_repository
 
     lightweight_start = snapshot_repository(repository, starting_commit)
     task = Task(
@@ -131,7 +131,7 @@ def record_intent(
     intent = parse_intent(data, "intent")
     task = load_task(repository, session_id)
     if task.pending_decision is not None:
-        raise NorthstarError(
+        raise BalooshError(
             "cannot record intent while a Decision Packet is pending; resolve the "
             "captured user response first"
         )
@@ -169,12 +169,12 @@ def open_decision(
 ) -> tuple[Task, bool]:
     task = load_task(repository, session_id)
     if not task.intent_is_current:
-        raise NorthstarError("cannot open a decision before the sparse intent is current")
+        raise BalooshError("cannot open a decision before the sparse intent is current")
     packet = parse_decision_packet(data, "Decision Packet")
     if task.pending_decision is not None:
         if task.pending_decision.packet == packet and task.pending_decision.response is None:
             return task, False
-        raise NorthstarError(
+        raise BalooshError(
             "a Decision Packet is already pending; V0 supports one active human "
             "decision at a time"
         )
@@ -198,10 +198,10 @@ def resolve_decision(
     repository: Repository, *, session_id: str, data: dict[str, Any]
 ) -> tuple[Task, bool]:
     if not isinstance(data, dict) or set(data) != set(DECISION_RESOLUTION_FIELDS):
-        raise NorthstarError("decision resolution input must contain exactly `resolution`")
+        raise BalooshError("decision resolution input must contain exactly `resolution`")
     resolution = data.get("resolution")
     if not isinstance(resolution, str) or not resolution.strip():
-        raise NorthstarError("decision resolution must be a non-empty string")
+        raise BalooshError("decision resolution must be a non-empty string")
     task = load_task(repository, session_id)
     decision = task.pending_decision
     if decision is None:
@@ -211,9 +211,9 @@ def resolve_decision(
             and task.resolved_decisions[-1].response_turn_id == task.user_messages[-1].turn_id
         ):
             return task, False
-        raise NorthstarError("no Decision Packet is pending for this task")
+        raise BalooshError("no Decision Packet is pending for this task")
     if decision.response is None or decision.response_turn_id is None:
-        raise NorthstarError(
+        raise BalooshError(
             "cannot resolve the Decision Packet before the user's response is captured"
         )
     resolved = replace(decision, resolution=resolution)
@@ -243,9 +243,9 @@ def store_evidence(
 ) -> Task:
     task = load_task(repository, session_id)
     if not task.intent_is_current:
-        raise NorthstarError("cannot collect completion evidence before intent is current")
+        raise BalooshError("cannot collect completion evidence before intent is current")
     if task.pending_decision is not None:
-        raise NorthstarError(
+        raise BalooshError(
             "cannot collect completion evidence while a Decision Packet is pending"
         )
     updated = replace(
@@ -268,7 +268,7 @@ def request_admission_review(
 ) -> Task:
     task = load_task(repository, session_id)
     if task.evidence is None or task.evidence.fingerprint != fingerprint:
-        raise NorthstarError("cannot request admission review without matching evidence")
+        raise BalooshError("cannot request admission review without matching evidence")
     if task.review_requested_fingerprint == fingerprint and task.admission is None:
         return task
     updated = replace(
@@ -289,7 +289,7 @@ def store_admission(
 ) -> Task:
     task = load_task(repository, session_id)
     if task.evidence is None or task.evidence.fingerprint != admission.fingerprint:
-        raise NorthstarError("admission fingerprint does not match current evidence")
+        raise BalooshError("admission fingerprint does not match current evidence")
     if task.admission == admission:
         return task
     updated = replace(
@@ -424,7 +424,7 @@ def _prepare_lightweight_promotion(
     repository: Repository, task: Task
 ) -> tuple[Task, tuple[Path, Path] | None]:
     if not working_tree_is_clean(repository):
-        raise NorthstarError(
+        raise BalooshError(
             "cannot promote this lightweight session while the working tree is dirty; "
             "finish the current repository work before starting implementation"
         )
@@ -433,11 +433,11 @@ def _prepare_lightweight_promotion(
     if active is not None and active.session_id != task.session_id:
         admission = active.admission
         if admission is None or admission.status != ADMISSION_ADMITTED:
-            raise NorthstarError(
+            raise BalooshError(
                 "another implementation task already occupies this working tree; "
                 "finish its admission before promoting this session"
             )
-        from northstar.admission import snapshot_repository
+        from baloosh.admission import snapshot_repository
 
         current = snapshot_repository(
             repository,
@@ -445,7 +445,7 @@ def _prepare_lightweight_promotion(
             check_artifacts=active.check_artifacts,
         )
         if admission.fingerprint != current.fingerprint:
-            raise NorthstarError(
+            raise BalooshError(
                 "the active implementation task's admission is stale; review it "
                 "again before promoting this session"
             )
@@ -470,8 +470,8 @@ def lightweight_repository_changed(repository: Repository, task: Task) -> bool:
     """Return whether repository state drifted after a lightweight session began."""
 
     if task.lifecycle != LIFECYCLE_LIGHTWEIGHT:
-        raise NorthstarError("repository drift applies only to a lightweight session")
-    from northstar.admission import snapshot_repository
+        raise BalooshError("repository drift applies only to a lightweight session")
+    from baloosh.admission import snapshot_repository
 
     current = snapshot_repository(repository, task.starting_commit)
     baseline = task.lightweight_start_fingerprint
@@ -492,6 +492,6 @@ def lightweight_repository_changed(repository: Repository, task: Task) -> bool:
 
 def _validate_identifier(value: Any, label: str) -> None:
     if not isinstance(value, str) or not value or len(value) > 512:
-        raise NorthstarError(
+        raise BalooshError(
             f"{label} must be a non-empty string of at most 512 characters"
         )
