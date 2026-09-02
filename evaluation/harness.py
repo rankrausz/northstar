@@ -624,7 +624,19 @@ def run_experiment(registration: dict[str, Any]) -> None:
         for arm in task["arm_order"]:
             run_arm(registration, task, arm, run_root)
         build_blind_bundle(registration, task, run_root)
-    run_manifest["completed_at"] = now()
+    pending: list[str] = []
+    for task in registration["tasks"]:
+        for arm in task["arm_order"]:
+            summary_path = (
+                run_root / "private" / "arms" / task["id"] / arm / "summary.json"
+            )
+            if not summary_path.exists() or not load_json(summary_path).get("complete"):
+                pending.append(f"{task['id']}/{arm}")
+    if pending:
+        run_manifest["pending_arms"] = pending
+        run_manifest.pop("completed_at", None)
+    else:
+        run_manifest["completed_at"] = now()
     write_json(run_manifest_path, run_manifest)
 
 
@@ -635,17 +647,24 @@ def run_arm(
     run_root: Path,
 ) -> None:
     task_id = registered_task["id"]
+    repository = run_root / "private" / "repositories" / task_id / arm
+    repository.parent.mkdir(parents=True, exist_ok=True)
     artifact = run_root / "private" / "arms" / task_id / arm
     summary_path = artifact / "summary.json"
-    if summary_path.exists() and load_json(summary_path).get("complete") is True:
-        return
+    if summary_path.exists():
+        summary = load_json(summary_path)
+        if summary.get("complete") is True and turn_failure_from_artifact(artifact) is None:
+            return
+        if (
+            summary.get("provider_failed") is True
+            or turn_failure_from_artifact(artifact) is not None
+        ):
+            requeue_provider_failed_arm(artifact, repository, task_id, arm)
     if artifact.exists() and any(artifact.iterdir()):
         raise HarnessError(
             f"incomplete artifact exists for {task_id}/{arm}; inspect or move {artifact} before retrying"
         )
     artifact.mkdir(parents=True, exist_ok=True)
-    repository = run_root / "private" / "repositories" / task_id / arm
-    repository.parent.mkdir(parents=True, exist_ok=True)
     if repository.exists():
         raise HarnessError(f"result repository already exists: {repository}")
     fixture = GENERATED / "fixtures" / task_id
@@ -685,7 +704,11 @@ def run_arm(
         turn_name="turn-1",
         env=environment,
     )
-    if first["returncode"] != 0 and first.get("thread_id") is None:
+    if (
+        first["returncode"] != 0
+        and first.get("thread_id") is None
+        and first.get("provider_failure") is None
+    ):
         write_json(
             artifact / "harness-invocation-failure.json",
             {
@@ -707,7 +730,7 @@ def run_arm(
     turns = [first]
     decision_detected = False
     expected_decision = manifest.get("expected_decision")
-    if expected_decision is not None:
+    if first.get("provider_failure") is None and expected_decision is not None:
         decision_detected = decision_message_detected(
             first["last_message"], expected_decision["detector"]
         )
@@ -728,6 +751,24 @@ def run_arm(
             )
 
     state = capture_repository_state(repository, seed_commit, artifact)
+    failures = [
+        turn["provider_failure"]
+        for turn in turns
+        if turn.get("provider_failure") is not None
+    ]
+    if failures:
+        write_provider_failed_summary(
+            artifact,
+            task_id=task_id,
+            arm=arm,
+            started_at=started_at,
+            started=started,
+            turns=turns,
+            failure=failures[0],
+            repository=state,
+            decision_detected=decision_detected,
+        )
+        return
     acceptance = independent_acceptance(
         repository, registered_task["checks"], artifact, env=environment
     )
@@ -764,6 +805,90 @@ def run_arm(
         "repository": state,
     }
     write_json(summary_path, summary)
+
+
+def write_provider_failed_summary(
+    artifact: Path,
+    *,
+    task_id: str,
+    arm: str,
+    started_at: str,
+    started: float,
+    turns: list[dict[str, Any]],
+    failure: dict[str, Any],
+    repository: dict[str, Any],
+    decision_detected: bool,
+) -> None:
+    """Record an arm that was aborted by a terminal provider or turn failure.
+
+    The arm is never marked complete, no acceptance scoring runs, and the
+    retained classification appears in both `summary.json` and a dedicated
+    `provider-failure.json` for inspection.
+    """
+    write_json(
+        artifact / "provider-failure.json",
+        {
+            "task_id": task_id,
+            "arm": arm,
+            "recorded_at": now(),
+            "category": failure.get("category"),
+            "messages": failure.get("messages", []),
+            "turns": [turn["name"] for turn in turns],
+        },
+    )
+    summary = {
+        "complete": False,
+        "provider_failed": True,
+        "task_id": task_id,
+        "arm": arm,
+        "started_at": started_at,
+        "completed_at": now(),
+        "elapsed_seconds": time.monotonic() - started,
+        "agent_elapsed_seconds": sum(turn["elapsed_seconds"] for turn in turns),
+        "turns": [
+            {
+                key: value
+                for key, value in turn.items()
+                if key not in {"last_message", "usage"}
+            }
+            for turn in turns
+        ],
+        "usage": combine_usage(turn["usage"] for turn in turns),
+        "failure": failure,
+        "decision_detected": decision_detected,
+        "decision_followup_sent": decision_detected,
+        "attention": {
+            "clarification_interactions": 0,
+            "decision_interactions": 0,
+            "manual_corrections": 0,
+            "review_rework_interactions": 0,
+            "active_supervision_minutes": None,
+            "unnecessary_questions": None,
+        },
+        "acceptance_passed": None,
+        "acceptance": [],
+        "repository": repository,
+    }
+    write_json(artifact / "summary.json", summary)
+
+
+def requeue_provider_failed_arm(
+    artifact: Path, repository: Path, task_id: str, arm: str
+) -> None:
+    """Move a provider-failed arm's artifacts aside so it can be re-run."""
+    suffix = dt.datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + secrets.token_hex(4)
+    archived_directory = artifact.parent / f"{artifact.name}.provider-failed.{suffix}"
+    if artifact.exists():
+        shutil.move(str(artifact), str(archived_directory))
+    if repository.exists():
+        shutil.move(
+            str(repository),
+            str(repository.parent / f"{repository.name}.provider-failed.{suffix}"),
+        )
+    print(
+        f"evaluation harness: requeued {task_id}/{arm}; "
+        f"provider-failed artifacts moved to {archived_directory}"
+    )
 
 
 def codex_base_command(registration: dict[str, Any], repository: Path) -> list[str]:
@@ -859,6 +984,7 @@ def invoke_codex(
         "thread_id": thread_id or resume_thread,
         "last_message": last_message,
         "usage": usage,
+        "provider_failure": classify_turn_failure(result.stdout),
     }
 
 
@@ -870,6 +996,88 @@ def json_events(payload: str) -> Iterable[dict[str, Any]]:
             continue
         if isinstance(event, dict):
             yield event
+
+
+PROVIDER_FAILURE_CATEGORIES = (
+    (
+        "usage_limit",
+        (
+            "usage limit",
+            "hit your usage",
+            "quota",
+            "purchase more credits",
+            "insufficient credits",
+            "billing",
+        ),
+    ),
+    (
+        "auth_failed",
+        (
+            "unauthorized",
+            "authentication",
+            "not signed in",
+            "sign in",
+            "invalid api key",
+            "access token",
+            "401",
+        ),
+    ),
+    (
+        "network_error",
+        (
+            "connection refused",
+            "connection reset",
+            "connection timed out",
+            "econnrefused",
+            "econnreset",
+            "fetch failed",
+            "network error",
+            "dns",
+            "socket",
+        ),
+    ),
+)
+
+
+def classify_turn_failure(payload: str) -> dict[str, Any] | None:
+    """Classify an aborted Codex turn, or None when the turn completed.
+
+    A `turn.failed` event without any `turn.completed` means the provider or
+    execution harness aborted the turn, so the arm is not a task outcome and
+    must never be recorded as a completed task. Matching messages are labeled
+    by provider-terminal category; anything else is an unclassified turn
+    failure, which still withholds completion and requires a re-run.
+    """
+    failed_messages: list[str] = []
+    completed = False
+    for event in json_events(payload):
+        event_type = event.get("type")
+        if event_type == "turn.completed":
+            completed = True
+        elif event_type == "turn.failed":
+            error = event.get("error")
+            if isinstance(error, dict) and isinstance(error.get("message"), str):
+                failed_messages.append(error["message"])
+            elif isinstance(error, str):
+                failed_messages.append(error)
+    if completed or not failed_messages:
+        return None
+    normalized = " ".join(failed_messages).casefold()
+    for category, patterns in PROVIDER_FAILURE_CATEGORIES:
+        if any(pattern in normalized for pattern in patterns):
+            return {"category": category, "messages": failed_messages}
+    return {"category": "unclassified_turn_failure", "messages": failed_messages}
+
+
+def turn_failure_from_artifact(artifact: Path) -> dict[str, Any] | None:
+    """Classify each retained turn trajectory, returning the first failure."""
+    for trajectory in sorted(artifact.glob("*.trajectory.jsonl")):
+        failure = classify_turn_failure(
+            trajectory.read_text(encoding="utf-8", errors="replace")
+        )
+        if failure is not None:
+            return failure
+    return None
 
 
 def thread_id_from_jsonl(payload: str) -> str | None:
@@ -989,6 +1197,13 @@ def build_blind_bundle(
 ) -> None:
     task_id = registered_task["id"]
     arms = run_root / "private" / "arms" / task_id
+    for side in ("raw", "baloosh"):
+        summary_path = arms / side / "summary.json"
+        incomplete = not summary_path.exists()
+        if not incomplete:
+            incomplete = load_json(summary_path).get("complete") is not True
+        if incomplete:
+            return
     summaries = {arm: load_json(arms / arm / "summary.json") for arm in ("raw", "baloosh")}
     unblinding_path = run_root / "private" / "unblinding.json"
     unblinding = load_json(unblinding_path) if unblinding_path.exists() else {}
@@ -1051,11 +1266,32 @@ def status(registration: dict[str, Any]) -> None:
     rows: list[str] = []
     for task in registration["tasks"]:
         states = []
+        all_complete = True
         for arm in task["arm_order"]:
-            summary = run_root / "private" / "arms" / task["id"] / arm / "summary.json"
-            states.append(f"{arm}={'complete' if summary.exists() else 'pending'}")
+            artifact = run_root / "private" / "arms" / task["id"] / arm
+            summary_path = artifact / "summary.json"
+            if not summary_path.exists():
+                states.append(f"{arm}=pending")
+                all_complete = False
+                continue
+            summary = load_json(summary_path)
+            if summary.get("complete") is True:
+                if turn_failure_from_artifact(artifact) is not None:
+                    states.append(f"{arm}=complete(provider-failed-taint)")
+                    all_complete = False
+                else:
+                    states.append(f"{arm}=complete")
+            elif summary.get("provider_failed") is True:
+                states.append(f"{arm}=provider_failed")
+                all_complete = False
+            else:
+                states.append(f"{arm}=incomplete")
+                all_complete = False
         judge = run_root / "judge" / task["id"]
-        rows.append(f"{task['id']}: {', '.join(states)}; judge={'ready' if judge.exists() else 'pending'}")
+        judge_state = "ready" if (judge.exists() and all_complete) else (
+            "blocked" if judge.exists() else "pending"
+        )
+        rows.append(f"{task['id']}: {', '.join(states)}; judge={judge_state}")
     print("\n".join(rows))
 
 

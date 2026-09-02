@@ -216,6 +216,18 @@ learning requirement rather than inferring or implementing them ad hoc in V0.
 
 **Baloosh implication:** New sessions should begin lightweight and bypass implementation admission. Recording sparse intent before editing should promote a session atomically and enforce the clean baseline and single implementation-task slot at that boundary.
 
+### 2026-09-02 — Provider usage limit was recorded as a completed failed task
+
+**Task:** Run the registered five-pair real-repository evaluation (`evaluation/`).
+
+**Observed behavior:** After three pydantic tasks consumed the available Codex API quota, both arms of the two remaining gotify tasks failed to start with a `turn.failed` error: "You've hit your usage limit." The harness retained the run, marked each arm as `complete=true`, ran the configured acceptance check against the unchanged seed repository, and recorded `acceptance_passed=false` with empty diffs. The status command reports these arms as `complete` and `judge=ready`, so a blind reviewer would see empty diffs and have to infer a task failure rather than a provider outage.
+
+**Why it matters:** A provider-side quota exhaustion is not a task outcome. Treating it as a completed failed arm pollutes the evaluation, wastes blind-judging effort, and could be misinterpreted as Baloosh or Codex failing to implement the task.
+
+**Baloosh implication:** The evaluation harness must detect terminal provider errors (usage limits, auth failures, network outages) and refuse to mark the affected arms complete. It should report them as `provider_failed`, skip acceptance scoring, and require a re-run once credits are available. This distinction belongs in the harness gate, not in the judge's scorecard.
+
+**Follow-up (2026-09-02):** The harness now classifies any `turn.failed` event without a `turn.completed` in each retained trajectory, records the arm as `provider_failed` instead of `complete`, skips acceptance scoring, and requeues the arm on the next run. Re-inspection of the retained run showed the misrecording was broader than the gotify pairs: the `pydantic_secret_case_match` Baloosh arm also ended in a usage-limit `turn.failed`, yet was recorded `complete=true` with acceptance passed against an uncommitted partial diff and a dirty tree. `harness.py status` now reports both cases as tainted so they cannot be blind-judged.
+
 ### 2026-09-01 — A passing check mutated the repository it was evidence for
 
 **Task:** Run the first controlled comparison of Codex alone against Codex with Baloosh on a file-backed claim fixture (see `EVALUATION.md`).

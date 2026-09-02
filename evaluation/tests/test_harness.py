@@ -2,6 +2,7 @@ import importlib.util
 import json
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -101,6 +102,113 @@ class HarnessTests(unittest.TestCase):
         self.assertEqual(checks["pydantic_dotenv_empty_extra"][0:2], ["uv", "run"])
         self.assertEqual(checks["gotify_decaymap_pre_epoch"][0:2], ["go", "test"])
         self.assertTrue(all(len(task["checks"]) == 1 for task in self.registration["tasks"]))
+
+    def test_usage_limit_turn_failure_is_classified(self):
+        payload = "\n".join(
+            (
+                json.dumps({"type": "thread.started", "thread_id": "t"}),
+                json.dumps({"type": "turn.started"}),
+                json.dumps(
+                    {
+                        "type": "turn.failed",
+                        "error": {
+                            "message": (
+                                "You've hit your usage limit. Upgrade to Pro, "
+                                "or try again at Sep 7th, 2026 10:18 AM."
+                            )
+                        },
+                    }
+                ),
+            )
+        )
+        failure = HARNESS.classify_turn_failure(payload)
+        self.assertIsNotNone(failure)
+        self.assertEqual(failure["category"], "usage_limit")
+        self.assertIn("usage limit", failure["messages"][0].casefold())
+
+    def test_auth_and_network_turn_failures_are_classified(self):
+        for message, category in (
+            ("401 Unauthorized", "auth_failed"),
+            ("chats:request failed: network error", "network_error"),
+        ):
+            payload = "\n".join(
+                (
+                    json.dumps({"type": "turn.started"}),
+                    json.dumps({"type": "turn.failed", "error": {"message": message}}),
+                )
+            )
+            self.assertEqual(HARNESS.classify_turn_failure(payload)["category"], category)
+
+    def test_completed_turn_is_never_classified_as_a_provider_failure(self):
+        payload = "\n".join(
+            (
+                json.dumps({"type": "turn.started"}),
+                json.dumps({"type": "turn.failed", "error": {"message": "usage limit"}}),
+                json.dumps({"type": "turn.completed"}),
+            )
+        )
+        self.assertIsNone(HARNESS.classify_turn_failure(payload))
+
+    def test_unclassified_turn_failure_still_withholds_completion(self):
+        payload = "\n".join(
+            (
+                json.dumps({"type": "turn.started"}),
+                json.dumps({"type": "turn.failed", "error": {"message": "unexpected"}}),
+            )
+        )
+        failure = HARNESS.classify_turn_failure(payload)
+        self.assertEqual(failure["category"], "unclassified_turn_failure")
+
+    def test_provider_failed_summary_never_claims_completion_or_acceptance(self):
+        with tempfile.TemporaryDirectory() as directory:
+            artifact = Path(directory)
+            failure = {"category": "usage_limit", "messages": ["usage limit"]}
+            HARNESS.write_provider_failed_summary(
+                artifact,
+                task_id="t",
+                arm="baloosh",
+                started_at="now",
+                started=time.monotonic(),
+                turns=[
+                    {
+                        "name": "turn-1",
+                        "returncode": 1,
+                        "timed_out": False,
+                        "elapsed_seconds": 1.0,
+                        "thread_id": "t",
+                        "last_message": "failed",
+                        "usage": {"reports": [], "summed": {}},
+                        "provider_failure": failure,
+                    }
+                ],
+                failure=failure,
+                repository={"seed_commit": "a", "head": "a", "git_clean": True},
+                decision_detected=False,
+            )
+            summary = HARNESS.load_json(artifact / "summary.json")
+            self.assertIs(summary["complete"], False)
+            self.assertTrue(summary["provider_failed"])
+            self.assertIsNone(summary["acceptance_passed"])
+            self.assertEqual(summary["acceptance"], [])
+            self.assertEqual(summary["turns"][0]["provider_failure"]["category"], "usage_limit")
+            classification = HARNESS.load_json(artifact / "provider-failure.json")
+            self.assertEqual(classification["category"], "usage_limit")
+
+    def test_requeue_moves_failed_artifacts_and_clears_the_arm_slot(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            artifact = root / "arms" / "t" / "baloosh"
+            repository = root / "repositories" / "t" / "baloosh"
+            artifact.mkdir(parents=True)
+            (artifact / "summary.json").write_text("{}", encoding="utf-8")
+            repository.mkdir(parents=True)
+            (repository / "file.txt").write_text("x", encoding="utf-8")
+            HARNESS.requeue_provider_failed_arm(artifact, repository, "t", "baloosh")
+            self.assertFalse(artifact.exists())
+            self.assertFalse(repository.exists())
+            archived = list(artifact.parent.glob("*.provider-failed.*"))
+            self.assertEqual(len(archived), 1)
+            self.assertEqual(len(list(archived[0].iterdir())), 1)
 
 
 if __name__ == "__main__":

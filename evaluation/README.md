@@ -55,6 +55,14 @@ Omit `--source` to clone the public URL in `experiment.json`. Preparation and
 execution are resumable: an already complete arm is never overwritten unless
 the operator explicitly moves its run directory away.
 
+An arm that ends in a provider-terminal `turn.failed` (usage limit, auth
+failure, network outage, or any other aborted turn) is recorded as
+`provider_failed`: it is never marked `complete`, runs no acceptance scoring,
+produces no blind-candidate diff, and is requeued automatically on the next
+`run` once credits are available. `harness.py status` reports such arms as
+`provider_failed`; arms misrecorded as complete before this fix show as
+`complete(provider-failed-taint)` and are also requeued.
+
 The harness refuses to run unless all of these remain true:
 
 * the Codex CLI version and every model setting match the registration;
