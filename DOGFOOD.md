@@ -22,6 +22,24 @@ Do not record hypothetical problems.
 **Northstar implication:** What capability or rule might address this, if any.
 -->
 
+### 2026-09-02 — Shell edits escaped the lightweight completion boundary
+
+**Task:** Close the admission bypass for implementation work performed through
+shell commands before a session records sparse intent.
+
+**Observed behavior:** The edit hook matched only Codex's normal Edit and Write
+tools, while Stop allowed every lightweight session through unconditionally. A
+session could therefore change repository files through Bash and claim
+completion without promotion, evidence collection, or admission.
+
+**Why it matters:** An implementation-shaped result could bypass Northstar's
+core completion promise while appearing to finish normally.
+
+**Northstar implication:** A lightweight session needs a deterministic starting
+repository fingerprint, and Stop must visibly withhold the result if that state
+changes without promotion. Read-only sessions whose repository state is
+unchanged must remain outside the admission lifecycle.
+
 ### 2026-09-02 — Early hook failures bypassed the Stop-loop terminator
 
 **Task:** Close the fail-closed reliability gap for persistent Stop-hook failures.

@@ -20,9 +20,14 @@ repository with an initial commit. A managed implementation task needs a clean
 working tree, and only one managed implementation task and one unresolved human
 decision may exist at a time. Dirty baselines, concurrent working-tree tasks,
 Windows, Claude Code, independent model review, cloud state, accounts, and
-enforcement against disabled hooks or edits made outside Codex are out of
-scope. The package uses only the Python standard library and requires no model
-API key.
+enforcement when hooks are disabled are out of scope. Northstar does not proxy
+shell commands or attribute changes to an actor. It fingerprints repository
+state when a lightweight session starts and visibly withholds that session's
+Stop if the state later differs, including when another process made the
+change. Edits made and exactly reverted before Stop, changes outside the Git
+working tree, work performed while hooks are disabled, and external edits made
+without any later Codex Stop hook remain undetectable.
+The package uses only the Python standard library and requires no model API key.
 
 ## Requirements
 

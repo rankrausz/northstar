@@ -55,6 +55,7 @@ _REQUIRED_RECORD_FIELDS = frozenset(
 )
 _ADDITIVE_DEFAULTS: dict[str, Any] = {
     "lifecycle": LIFECYCLE_IMPLEMENTATION,
+    "lightweight_start_fingerprint": None,
     "pending_decision": None,
     "resolved_decisions": [],
     "evidence": None,
@@ -107,6 +108,7 @@ def encode_task(task: Task) -> dict[str, Any]:
         "session_id": task.session_id,
         "starting_commit": task.starting_commit,
         "working_tree_clean": task.working_tree_clean,
+        "lightweight_start_fingerprint": task.lightweight_start_fingerprint,
         "lifecycle": task.lifecycle,
         "original_prompt": task.original_prompt,
         "user_messages": [message.to_dict() for message in task.user_messages],
@@ -206,6 +208,15 @@ def validate_task(task: Task, path: Path) -> None:
         raise NorthstarError(f"{path} starting_commit must be a non-empty string")
     if not isinstance(task.working_tree_clean, bool):
         raise NorthstarError(f"{path} working_tree_clean must be a boolean")
+    baseline = task.lightweight_start_fingerprint
+    if baseline is not None and (
+        not isinstance(baseline, str)
+        or len(baseline) != 64
+        or any(character not in "0123456789abcdef" for character in baseline)
+    ):
+        raise NorthstarError(
+            f"{path} lightweight_start_fingerprint must be null or a SHA-256 digest"
+        )
     if task.lifecycle not in LIFECYCLES:
         raise NorthstarError(f"{path} has an unsupported lifecycle")
     if task.lifecycle == LIFECYCLE_IMPLEMENTATION and not task.working_tree_clean:
@@ -339,6 +350,7 @@ def _decode_current_record(data: dict[str, Any], path: Path) -> Task:
         session_id=session_id,
         starting_commit=data["starting_commit"],
         working_tree_clean=data["working_tree_clean"],
+        lightweight_start_fingerprint=data["lightweight_start_fingerprint"],
         lifecycle=data["lifecycle"],
         original_prompt=data["original_prompt"],
         user_messages=tuple(messages),

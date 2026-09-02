@@ -6,8 +6,8 @@ from dataclasses import dataclass
 from typing import Any
 
 
-TASK_VERSION = 7
-SUPPORTED_TASK_VERSIONS = frozenset({1, 2, 3, 4, 5, 6, 7})
+TASK_VERSION = 8
+SUPPORTED_TASK_VERSIONS = frozenset({1, 2, 3, 4, 5, 6, 7, 8})
 
 INTENT_FIELDS = (
     "goal",
@@ -227,6 +227,7 @@ class Task:
     session_id: str
     starting_commit: str
     working_tree_clean: bool
+    lightweight_start_fingerprint: str | None
     lifecycle: str
     original_prompt: str
     user_messages: tuple[UserMessage, ...]

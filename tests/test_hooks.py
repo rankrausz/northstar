@@ -686,6 +686,65 @@ class HookTests(unittest.TestCase):
         self.assertEqual(response, {})
         self.assertIsNone(load_task(repository, "session-2").evidence)
 
+    def test_lightweight_shell_edit_is_visibly_withheld_at_stop(self) -> None:
+        handle_hook(
+            "UserPromptSubmit",
+            self.payload(
+                "UserPromptSubmit",
+                turn_id="turn-1",
+                prompt="Implement a shell-edited change",
+            ),
+        )
+        subprocess.run(
+            ["sh", "-c", "printf 'shell change\\n' >> README.md"],
+            cwd=self.root,
+            check=True,
+        )
+
+        response = handle_hook(
+            "Stop",
+            self.payload(
+                "Stop",
+                turn_id="turn-1",
+                stop_hook_active=False,
+                last_assistant_message="Done — the change is implemented.",
+            ),
+        )
+
+        self.assertEqual(set(response), {"systemMessage"})
+        self.assertIn("withheld completion", response["systemMessage"])
+        self.assertIn("before sparse intent and admission", response["systemMessage"])
+        self.assertIn("did not complete successfully", response["systemMessage"])
+        repository = initialize_repository(self.root)
+        task = load_task(repository, "session-1")
+        self.assertEqual(task.lifecycle, LIFECYCLE_LIGHTWEIGHT)
+        self.assertIsNone(task.evidence)
+
+    def test_read_only_lightweight_session_with_dirty_baseline_passes_through(
+        self,
+    ) -> None:
+        (self.root / "preexisting.txt").write_text("local work\n", encoding="utf-8")
+        handle_hook(
+            "UserPromptSubmit",
+            self.payload(
+                "UserPromptSubmit",
+                turn_id="turn-1",
+                prompt="Explain the current design",
+            ),
+        )
+
+        response = handle_hook(
+            "Stop",
+            self.payload(
+                "Stop",
+                turn_id="turn-1",
+                stop_hook_active=False,
+                last_assistant_message="The design uses repository-local hooks.",
+            ),
+        )
+
+        self.assertEqual(response, {})
+
     def test_complete_pending_decision_packet_is_a_pause_not_completion(self) -> None:
         handle_hook(
             "UserPromptSubmit",

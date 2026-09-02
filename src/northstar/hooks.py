@@ -36,6 +36,7 @@ from northstar.protocol import (
     edit_requires_intent_protocol,
     initial_session_protocol,
     intent_refresh_protocol,
+    lightweight_change_withheld_protocol,
     missing_admission_record_protocol,
     missing_intent_at_stop_protocol,
     terminal_withheld_protocol,
@@ -48,6 +49,7 @@ from northstar.tasks import (
     Task,
     clear_stop_blocker,
     load_task,
+    lightweight_repository_changed,
     record_stop_blocker,
     start_or_update_task,
 )
@@ -322,6 +324,8 @@ def _handle_stop(
 
     task = load_task(repository, data["session_id"])
     if task.lifecycle == LIFECYCLE_LIGHTWEIGHT:
+        if lightweight_repository_changed(repository, task):
+            return {"systemMessage": lightweight_change_withheld_protocol()}
         return {}
     pending_decision = task.pending_decision
     if pending_decision is not None:

@@ -201,6 +201,18 @@ def missing_intent_at_stop_protocol(session_id: str) -> str:
     )
 
 
+def lightweight_change_withheld_protocol() -> str:
+    """Visible terminal result when an unpromoted session changed the repository."""
+
+    return (
+        "Warning: Northstar withheld completion because the repository changed "
+        "after this lightweight session began, before sparse intent and admission. "
+        "Northstar cannot attribute or admit those changes, so this result did not "
+        "complete successfully. Resolve or preserve the repository work, then start "
+        "a fresh Codex session for an assured implementation task."
+    )
+
+
 def missing_admission_record_protocol(session_id: str) -> str:
     return (
         "Northstar withheld completion because the requested admission review was not "

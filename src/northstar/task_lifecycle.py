@@ -95,11 +95,16 @@ def start_or_update_task(
         return updated, False
 
     message = UserMessage(turn_id=turn_id, prompt=prompt)
+    starting_commit = current_commit(repository)
+    from northstar.admission import snapshot_repository
+
+    lightweight_start = snapshot_repository(repository, starting_commit)
     task = Task(
         version=TASK_VERSION,
         session_id=session_id,
-        starting_commit=current_commit(repository),
+        starting_commit=starting_commit,
         working_tree_clean=working_tree_is_clean(repository),
+        lightweight_start_fingerprint=lightweight_start.fingerprint,
         lifecycle=LIFECYCLE_LIGHTWEIGHT,
         original_prompt=prompt,
         user_messages=(message,),
@@ -453,11 +458,36 @@ def _prepare_lightweight_promotion(
         version=TASK_VERSION,
         starting_commit=starting_commit,
         working_tree_clean=True,
+        lightweight_start_fingerprint=None,
         lifecycle=LIFECYCLE_IMPLEMENTATION,
         phase=PHASE_AWAITING_INTENT,
         events=append_event(task.events, "task_promoted", starting_commit=starting_commit),
     )
     return promoted, archived
+
+
+def lightweight_repository_changed(repository: Repository, task: Task) -> bool:
+    """Return whether repository state drifted after a lightweight session began."""
+
+    if task.lifecycle != LIFECYCLE_LIGHTWEIGHT:
+        raise NorthstarError("repository drift applies only to a lightweight session")
+    from northstar.admission import snapshot_repository
+
+    current = snapshot_repository(repository, task.starting_commit)
+    baseline = task.lightweight_start_fingerprint
+    if baseline is not None:
+        return current.fingerprint != baseline
+
+    # Pre-v8 records did not retain an exact baseline. Preserve read-only use on
+    # an already-dirty tree while detecting the states that historical fields
+    # can establish conclusively.
+    return (
+        current_commit(repository) != task.starting_commit
+        or (
+            task.working_tree_clean
+            and not working_tree_is_clean(repository)
+        )
+    )
 
 
 def _validate_identifier(value: Any, label: str) -> None:

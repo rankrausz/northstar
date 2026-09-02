@@ -19,6 +19,7 @@ from northstar.task_codec import (
 )
 from northstar.task_lifecycle import (
     clear_stop_blocker,
+    lightweight_repository_changed,
     open_decision,
     record_stop_blocker,
     record_intent,

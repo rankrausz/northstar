@@ -149,6 +149,8 @@ class TaskStateTests(TaskTestCase):
         self.assertEqual(task.original_prompt, prompt)
         self.assertEqual(task.user_messages[0].prompt, prompt)
         self.assertTrue(task.working_tree_clean)
+        self.assertIsNotNone(task.lightweight_start_fingerprint)
+        self.assertEqual(len(task.lightweight_start_fingerprint or ""), 64)
         self.assertEqual(task.lifecycle, LIFECYCLE_LIGHTWEIGHT)
         self.assertEqual(
             task.starting_commit, self.git("rev-parse", "HEAD").stdout.strip()
@@ -651,6 +653,8 @@ class TaskStateTests(TaskTestCase):
                         )
                     if frozen_data["version"] == 4:
                         self.assertEqual(task.lifecycle, LIFECYCLE_LIGHTWEIGHT)
+                    if frozen_data["version"] < 8:
+                        self.assertIsNone(task.lightweight_start_fingerprint)
 
                     updated, created = start_or_update_task(
                         self.repository,
@@ -681,6 +685,7 @@ class TaskStateTests(TaskTestCase):
         self.assertEqual(task.resolved_decisions, ())
         self.assertIsNone(task.evidence)
         self.assertIsNone(task.admission)
+        self.assertIsNone(task.lightweight_start_fingerprint)
 
     def test_current_fields_are_authoritative_over_historical_audit_details(self) -> None:
         data = json.loads((self.FIXTURE_DIRECTORY / "v3.json").read_text())

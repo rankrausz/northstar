@@ -169,6 +169,7 @@ class ProtocolTests(unittest.TestCase):
             session_id="session-1",
             starting_commit="abc123",
             working_tree_clean=True,
+            lightweight_start_fingerprint=None,
             lifecycle=LIFECYCLE_IMPLEMENTATION,
             original_prompt="Implement recurring bookings",
             user_messages=(
