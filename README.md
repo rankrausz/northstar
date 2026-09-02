@@ -84,19 +84,7 @@ Three Codex hooks, repository-local state, no model API key.
 | **3** | **Escalate** | Product behavior, security and privacy, durable data semantics, major scope, hard-to-reverse architecture: these pause the task for you. Ordinary engineering does not. |
 | **4** | **Admit** | At Stop, Baloosh runs your configured checks, fingerprints the repository, and collects the real diff and output. Completion is admitted against that evidence, or visibly withheld. |
 
-```
-  you                     Baloosh                        Codex
-  ───                     ───────                        ─────
-  prompt  ───────────▶  preserve the request
-                        record sparse intent   ────────▶  investigate
-                                                          implement
-          ◀───────────  surface a real decision            test
-  answer  ───────────▶  resolve and record it   ────────▶  continue
-                        run configured checks
-                        collect diff + output
-                        admit  ·  or withhold Stop
-          ◀───────────  reviewed result
-```
+![Baloosh workflow: preserve intent, delegate implementation to Codex, record human decisions, and verify the completed result](assets/baloosh-workflow.png)
 
 ## Why Baloosh?
 
