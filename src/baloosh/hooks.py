@@ -29,7 +29,6 @@ from baloosh.core import (
 from baloosh.protocol import (
     admission_protocol,
     completion_protocol,
-    decision_message_problems,
     decision_pause_protocol,
     decision_resolution_protocol,
     edit_awaits_decision_protocol,
@@ -345,24 +344,25 @@ def _handle_stop(
                 reasons=(reason,),
                 corrective_guidance=decision_resolution_protocol(task.session_id),
             )
-        presentation_problems = decision_message_problems(
-            pending_decision.packet, proposed_message or ""
-        )
-        if not presentation_problems:
-            clear_stop_blocker(repository, session_id=task.session_id)
+        if (
+            task.stop_blocker is not None
+            and task.stop_blocker.kind == "decision_pause_presentation"
+        ):
             return {}
-        reason = "the decision pause omits registered decision content"
-        return _continue_or_withhold(
+        reason = "the decision pause requires one bounded presentation pass"
+        record_stop_blocker(
             repository,
-            task=task,
-            fingerprint=current.fingerprint,
-            stop_hook_active=stop_hook_active,
-            kind="invalid_decision_pause",
-            reasons=(reason,),
-            corrective_guidance=decision_pause_protocol(
-                pending_decision.packet, presentation_problems
+            session_id=task.session_id,
+            blocker=StopBlocker(
+                fingerprint=current.fingerprint,
+                kind="decision_pause_presentation",
+                reasons=(reason,),
             ),
         )
+        return {
+            "decision": "block",
+            "reason": decision_pause_protocol(pending_decision.packet),
+        }
 
     current = snapshot_repository(
         repository, task.starting_commit, check_artifacts=task.check_artifacts

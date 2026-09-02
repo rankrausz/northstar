@@ -1,16 +1,13 @@
 """State-specific internal protocol for the Codex integration.
 
 Hooks select a lifecycle state; this module owns the instructions, command
-construction, JSON shapes, and natural decision-presentation checks.
+construction, JSON shapes, and fallback rendering.
 """
 
 from __future__ import annotations
 
 import json
-import math
-import re
 import shlex
-import unicodedata
 from collections.abc import Iterable
 
 from baloosh.core import BalooshError
@@ -171,12 +168,9 @@ def edit_awaits_decision_protocol() -> str:
     )
 
 
-def decision_pause_protocol(packet: DecisionPacket, problems: Iterable[str]) -> str:
+def decision_pause_protocol(packet: DecisionPacket) -> str:
     return (
-        "Baloosh withheld this decision pause because it omitted: "
-        + ", ".join(problems)
-        + ". Ask naturally without exposing the internal structure. This concise "
-        "fallback retains the registered content:\n\n"
+        "Present this registered decision naturally and concisely to the user:\n\n"
         + render_decision_message(packet)
     )
 
@@ -384,93 +378,3 @@ def render_decision_message(packet: DecisionPacket) -> str:
         f"I recommend {packet.recommendation}\n\n"
         "A short reply is enough."
     )
-
-
-_STOP_WORDS = frozenset(
-    {
-        "a", "an", "and", "are", "as", "at", "be", "because", "but", "by",
-        "do", "does", "for", "from", "has", "have", "how", "i", "in", "is",
-        "it", "its", "of", "on", "or", "should", "that", "the", "their", "this",
-        "to", "we", "what", "when", "which", "why", "with", "would",
-    }
-)
-_TOKEN_ALIASES = {
-    "apply": "affect", "effect": "behavior", "outcome": "behavior",
-    "semantic": "behavior", "meaning": "behavior", "booking": "occurrence",
-    "cancellation": "cancel", "cancelling": "cancel", "cancell": "cancel",
-    "event": "occurrence", "instance": "occurrence", "only": "one", "single": "one",
-    "just": "one", "later": "future", "subsequent": "future", "recurring": "series",
-    "shown": "visible", "see": "visible", "seen": "visible", "customer": "user",
-    "people": "user", "define": "establish", "defined": "establish",
-    "specify": "establish", "settle": "establish", "choice": "decision",
-    "judgment": "decision", "call": "decision", "recommendation": "recommend",
-    "preferr": "prefer",
-}
-
-
-def decision_message_problems(packet: DecisionPacket, message: str) -> tuple[str, ...]:
-    """Return omitted packet components while allowing natural rewording.
-
-    This is deliberately a lexical completeness gate, not semantic inference. It
-    tolerates case, punctuation, inflection, reordering, and a small vocabulary of
-    ordinary presentation synonyms while still requiring evidence of every field.
-    """
-
-    message_tokens = _content_tokens(message)
-    components: list[tuple[str, str, float]] = [
-        ("decision", packet.decision, 0.6),
-        ("why it matters", packet.why_it_matters, 0.6),
-        *(
-            (f"option {index}", option, 0.8)
-            for index, option in enumerate(packet.options, 1)
-        ),
-        ("why human judgment is needed", packet.why_this_belongs_to_human, 0.6),
-    ]
-    missing = [
-        label
-        for label, value, ratio in components
-        if not _covers(_content_tokens(value), message_tokens, ratio)
-    ]
-    if not _recommendation_is_visible(packet.recommendation, message):
-        missing.append("recommendation")
-    return tuple(missing)
-
-
-def _recommendation_is_visible(recommendation: str, message: str) -> bool:
-    expected = _content_tokens(recommendation)
-    for clause in re.split(r"[.!?;\n]+", message):
-        actual = _content_tokens(clause)
-        if actual.intersection({"recommend", "prefer", "suggest", "lean"}) and _covers(
-            expected, actual, 0.8
-        ):
-            return True
-    return False
-
-
-def _covers(expected: set[str], actual: set[str], ratio: float) -> bool:
-    if not expected:
-        return True
-    required = max(1, math.ceil(len(expected) * ratio))
-    return len(expected.intersection(actual)) >= required
-
-
-def _content_tokens(value: str) -> set[str]:
-    normalized = unicodedata.normalize("NFKD", value.casefold())
-    tokens = re.findall(r"[^\W_]+", normalized, flags=re.UNICODE)
-    return {
-        _canonical_token(token)
-        for token in tokens
-        if token not in _STOP_WORDS
-    }
-
-
-def _canonical_token(token: str) -> str:
-    stemmed = _stem(token)
-    return _TOKEN_ALIASES.get(token, _TOKEN_ALIASES.get(stemmed, stemmed))
-
-
-def _stem(token: str) -> str:
-    for suffix in ("ing", "ed", "s"):
-        if len(token) >= len(suffix) + 4 and token.endswith(suffix):
-            return token[: -len(suffix)]
-    return token

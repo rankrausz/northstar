@@ -13,7 +13,6 @@ from baloosh.protocol import (
     admission_protocol,
     command,
     completion_protocol,
-    decision_message_problems,
     decision_resolution_protocol,
     handoff_admission_protocol,
     initial_session_protocol,
@@ -30,7 +29,6 @@ from baloosh.task_models import (
     LIFECYCLE_IMPLEMENTATION,
     PHASE_EXECUTING,
     TASK_VERSION,
-    DecisionPacket,
     Evidence,
     Intent,
     Task,
@@ -147,74 +145,6 @@ class ProtocolTests(unittest.TestCase):
         ):
             with self.subTest(fields=fields):
                 self.assertEqual(tuple(json.loads(json_shape(fields))), fields)
-
-    def test_natural_decision_presentation_can_reword_every_component(self) -> None:
-        message = (
-            "How should cancellation apply: just this booking, or this one and later "
-            "bookings too? This changes what users see, and current behavior does not "
-            "define recurring-series semantics. I recommend cancelling only this "
-            "booking. Your judgment is needed because the intended behavior is not "
-            "established."
-        )
-
-        self.assertEqual(decision_message_problems(self.decision_packet(), message), ())
-
-    def test_decision_presentation_still_requires_rationale_and_human_boundary(
-        self,
-    ) -> None:
-        message = (
-            "How should cancellation apply: just this booking, or this one and later "
-            "bookings too? I recommend cancelling only this booking."
-        )
-
-        self.assertEqual(
-            decision_message_problems(self.decision_packet(), message),
-            ("why it matters", "why human judgment is needed"),
-        )
-
-    def test_decision_presentation_preserves_the_registered_recommendation(self) -> None:
-        message = (
-            "Cancellation can apply to one occurrence or this and future occurrences. "
-            "The choice changes visible product behavior, and existing behavior does "
-            "not establish the series semantics. I recommend cancelling this and "
-            "future occurrences; your judgment is needed."
-        )
-
-        self.assertIn(
-            "recommendation",
-            decision_message_problems(self.decision_packet(), message),
-        )
-
-    def test_registered_non_english_content_remains_checkable(self) -> None:
-        packet = DecisionPacket(
-            decision="לבחור התנהגות ביטול",
-            why_it_matters="הבחירה משנה התנהגות משתמשים",
-            options=("לבטל מופע אחד", "לבטל מופעים עתידיים"),
-            recommendation="לבטל מופע אחד",
-            why_this_belongs_to_human="הכוונה אינה מתועדת",
-        )
-        message = (
-            "צריך לבחור התנהגות ביטול. הבחירה משנה התנהגות משתמשים, והכוונה אינה "
-            "מתועדת. האפשרויות הן לבטל מופע אחד או לבטל מופעים עתידיים. "
-            "I recommend לבטל מופע אחד."
-        )
-
-        self.assertEqual(decision_message_problems(packet, message), ())
-
-    @staticmethod
-    def decision_packet() -> DecisionPacket:
-        return DecisionPacket(
-            decision="Should cancellation affect one occurrence or the series?",
-            why_it_matters="The choice changes visible product behavior.",
-            options=(
-                "Cancel one occurrence",
-                "Cancel this and future occurrences",
-            ),
-            recommendation="Cancel one occurrence.",
-            why_this_belongs_to_human=(
-                "Existing behavior does not establish the new series semantics."
-            ),
-        )
 
     @staticmethod
     def admission_task() -> Task:

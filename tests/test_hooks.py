@@ -29,7 +29,6 @@ from baloosh.tasks import (
     load_task,
     open_decision,
     record_intent,
-    render_decision_packet,
     resolve_decision,
     task_path,
 )
@@ -745,7 +744,7 @@ class HookTests(unittest.TestCase):
 
         self.assertEqual(response, {})
 
-    def test_complete_pending_decision_packet_is_a_pause_not_completion(self) -> None:
+    def test_pending_decision_is_rendered_once_then_accepted_as_a_pause(self) -> None:
         handle_hook(
             "UserPromptSubmit",
             self.payload(
@@ -761,95 +760,34 @@ class HookTests(unittest.TestCase):
         )
         assert task.pending_decision is not None
 
-        response = handle_hook(
+        first = handle_hook(
             "Stop",
             self.payload(
                 "Stop",
                 turn_id="turn-1",
                 stop_hook_active=False,
-                last_assistant_message=render_decision_packet(
-                    task.pending_decision.packet
-                ),
+                last_assistant_message="I'd go with A. Which do you prefer?",
+            ),
+        )
+        second = handle_hook(
+            "Stop",
+            self.payload(
+                "Stop",
+                turn_id="turn-1",
+                stop_hook_active=True,
+                last_assistant_message="I'd go with A. Which do you prefer?",
             ),
         )
 
-        self.assertEqual(response, {})
+        self.assertEqual(first["decision"], "block")
+        self.assertIn("Present this registered decision naturally", first["reason"])
+        self.assertIn("I need your call on one thing", first["reason"])
+        self.assertIn("Cancel one occurrence", first["reason"])
+        self.assertEqual(second, {})
         paused = load_task(repository, "session-1")
         self.assertIsNotNone(paused.pending_decision)
         self.assertIsNone(paused.evidence)
         self.assertIsNone(paused.admission)
-
-    def test_naturally_reworded_pending_decision_is_a_valid_pause(self) -> None:
-        handle_hook(
-            "UserPromptSubmit",
-            self.payload(
-                "UserPromptSubmit", turn_id="turn-1", prompt="Implement feature"
-            ),
-        )
-        repository = initialize_repository(self.root)
-        record_intent(repository, session_id="session-1", data=self.intent())
-        open_decision(
-            repository,
-            session_id="session-1",
-            data=self.decision_packet(),
-        )
-        natural_message = (
-            "How should cancellation apply: just this booking, or this one and later "
-            "bookings too? This changes what users see, and current behavior does not "
-            "define recurring-series semantics. I recommend cancelling only this "
-            "booking. Your judgment is needed because the intended behavior is not "
-            "established."
-        )
-
-        response = handle_hook(
-            "Stop",
-            self.payload(
-                "Stop",
-                turn_id="turn-1",
-                stop_hook_active=False,
-                last_assistant_message=natural_message,
-            ),
-        )
-
-        self.assertEqual(response, {})
-        paused = load_task(repository, "session-1")
-        self.assertIsNotNone(paused.pending_decision)
-        self.assertIsNone(paused.evidence)
-        self.assertIsNone(paused.admission)
-
-    def test_incomplete_decision_pause_is_replaced_with_complete_packet(self) -> None:
-        handle_hook(
-            "UserPromptSubmit",
-            self.payload(
-                "UserPromptSubmit", turn_id="turn-1", prompt="Implement feature"
-            ),
-        )
-        repository = initialize_repository(self.root)
-        record_intent(repository, session_id="session-1", data=self.intent())
-        open_decision(
-            repository,
-            session_id="session-1",
-            data=self.decision_packet(),
-        )
-
-        response = handle_hook(
-            "Stop",
-            self.payload(
-                "Stop",
-                turn_id="turn-1",
-                stop_hook_active=False,
-                last_assistant_message="Which option do you want?",
-            ),
-        )
-
-        self.assertEqual(response["decision"], "block")
-        self.assertIn("I need your call on one thing", response["reason"])
-        self.assertIn(
-            "Existing behavior does not establish the new series semantics.",
-            response["reason"],
-        )
-        self.assertIn("Cancel one occurrence", response["reason"])
-        self.assertIsNone(load_task(repository, "session-1").evidence)
 
     def test_decision_reply_resumes_same_task_after_resolution_and_intent(self) -> None:
         handle_hook(
