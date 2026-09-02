@@ -180,3 +180,13 @@ learning requirement rather than inferring or implementing them ad hoc in V0.
 **Why it matters:** A question with no repository changes generated lifecycle work and could block the next implementation task, adding process precisely where Northstar should stay out of the way.
 
 **Northstar implication:** New sessions should begin lightweight and bypass implementation admission. Recording sparse intent before editing should promote a session atomically and enforce the clean baseline and single implementation-task slot at that boundary.
+
+### 2026-09-01 — A passing check mutated the repository it was evidence for
+
+**Task:** Run the first controlled comparison of Codex alone against Codex with Northstar on a file-backed claim fixture (see `EVALUATION.md`).
+
+**Observed behavior:** Admission ran the configured `python3 -m unittest discover`, which wrote untracked bytecode caches. That output changed the repository fingerprint the evidence had just been collected for, so the passing check was recorded as not verified and completion was withheld. Codex removed the artifacts, read the installed Northstar source to diagnose the block, added and committed `__pycache__/` to the fixture's `.gitignore`, and repeated evidence collection and semantic admission. The retained record ended with four evidence collections and two admission records, and roughly double the raw arm's work.
+
+**Why it matters:** Northstar caused a repository change and several admission cycles for an ordinary side effect of an ordinary check. The friction was entirely integration-induced: it produced no task-defect catch, and the raw arm finished the same implementation without it.
+
+**Northstar implication:** Untracked files that a configured check demonstrably created must be attributed to that command rather than treated as task content. Attribution has to be provable — the repository must be byte-identical apart from the additions — so a real edit made while checks run still invalidates the review, and the attributed paths must be named in the admission packet rather than silently dropped.

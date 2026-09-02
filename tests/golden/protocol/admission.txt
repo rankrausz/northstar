@@ -25,9 +25,12 @@ Northstar withheld completion pending semantic admission. Review the packet only
   "untracked_files": [],
   "untracked_file_count": 0,
   "untracked_files_truncated": false,
+  "check_artifacts": [
+    "tests/__pycache__/test_claim.cpython-313.pyc"
+  ],
   "configured_checks": [],
   "proposed_final_message": "Done — recurring bookings are ready."
 }
 </northstar_admission_packet>
 
-Send `{"fingerprint":"<string>","status":"<admitted|withheld>","reasons":["<string>"]}` to `northstar admission record --session-id session-1` using fingerprint `feedface` and non-empty reasons. If withheld, repair fixable problems without asking the user and retry. Any repository edit invalidates this review.
+Send `{"fingerprint":"<string>","status":"<admitted|withheld>","reasons":["<string>"]}` to `northstar admission record --session-id session-1` using fingerprint `feedface` and non-empty reasons. If withheld, repair fixable problems without asking the user and retry. `check_artifacts` lists untracked files the configured checks generated while running; they are attributed to those commands rather than to the change under review, and are already excluded from the fingerprint, so they need no cleanup or ignore rule. Any other repository edit invalidates this review.

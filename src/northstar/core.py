@@ -429,14 +429,23 @@ def current_commit(repository: Repository) -> str:
     return commit
 
 
-def working_tree_is_clean(repository: Repository) -> bool:
-    """Return whether tracked and untracked repository files are unchanged."""
+def working_tree_is_clean(
+    repository: Repository, *, check_artifacts: tuple[str, ...] = ()
+) -> bool:
+    """Return whether tracked and untracked repository files are unchanged.
+
+    *check_artifacts* names untracked paths that a configured check created
+    during the current task. They are attributable command output rather than
+    uncommitted task content, so they do not make the tree dirty. Every other
+    untracked path, and any tracked change, still does.
+    """
 
     result = _run(
         [
             repository.git_executable,
             "status",
             "--porcelain=v1",
+            "-z",
             "--untracked-files=all",
         ],
         cwd=repository.root,
@@ -445,7 +454,18 @@ def working_tree_is_clean(repository: Repository) -> bool:
     if result.returncode != 0:
         detail = result.stderr.strip() or "unknown Git error"
         raise NorthstarError(f"could not inspect the working tree: {detail}")
-    return not result.stdout
+    if not result.stdout:
+        return True
+    artifacts = frozenset(check_artifacts)
+    # Any record that is not an attributed untracked path means the tree is
+    # dirty, so the first such record answers the question without needing to
+    # parse the trailing original path of a rename or copy record.
+    for record in result.stdout.split("\0"):
+        if not record:
+            continue
+        if not record.startswith("?? ") or record[3:] not in artifacts:
+            return False
+    return True
 
 
 def discover_repository(cwd: Path) -> Repository:

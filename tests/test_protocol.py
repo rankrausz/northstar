@@ -195,6 +195,7 @@ class ProtocolTests(unittest.TestCase):
                 False,
                 (),
             ),
+            check_artifacts=("tests/__pycache__/test_claim.cpython-313.pyc",),
             admission=None,
             review_requested_fingerprint=None,
             stop_blocker=None,

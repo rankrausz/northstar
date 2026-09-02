@@ -42,6 +42,8 @@ Northstar's extra work was material. Codex needed three attempts to execute the 
 
 The bytecode catch was mechanically correct, but it did not improve the requested implementation: the raw arm had already cleaned generated artifacts and finished with the same acceptance evidence. In the enabled arm it caused repository scope expansion. The implementations differ in size and platform choices, but a single stochastic pair cannot attribute those differences to Northstar.
 
+**Follow-up (2026-09-02):** That integration failure is fixed. Northstar now attributes untracked files a configured check provably created to the command that created them, so the same fixture reaches one stable fingerprint and one semantic admission with no artifact cleanup and no `.gitignore` commit (`V0.md`, "Check artifacts"). The measurements above are unchanged and still describe revision `db02007`; the next comparison should be re-run against the fix rather than compared to these numbers.
+
 One earlier raw-arm pilot also passed and committed cleanly, but its redirected event telemetry was lost at the host approval boundary; it is excluded from all timing and token comparisons.
 
 ## Installed-hook verification
@@ -67,6 +69,6 @@ This is one stochastic pair on an isolated concurrency-and-persistence fixture, 
 
 ## Next experiment and reconsider signal
 
-Pre-register five paired tasks across at least two real repositories. Use identical commits, prompts, acceptance checks, model settings, and randomized arm order. Make configured checks side-effect-stable in the seed, retain complete trajectories, and have a human blindly judge both final diffs before seeing the arm. Include routine work, a latent explicit constraint not covered by tests, and a genuine product-semantic decision. Measure the charter's attention terms, unique valid admission catches, decision precision, task success, elapsed time, and tokens.
+Pre-register five paired tasks across at least two real repositories. Use identical commits, prompts, acceptance checks, model settings, and randomized arm order. Keep the checks' ordinary side effects in the seed rather than engineering them away, so the fix above is under test too. Retain complete trajectories, and have a human blindly judge both final diffs before seeing the arm. Include routine work, a latent explicit constraint not covered by tests, and a genuine product-semantic decision. Measure the charter's attention terms, unique valid admission catches, decision precision, task success, elapsed time, and tokens.
 
 Reconsider or stop the thesis under K1/K5/K8 if those five pairs show no defect or constraint catch that the raw arm would have shipped, median human interactions or corrections are not lower, or Northstar again needs integration-induced repository changes on two tasks. Another clean pair with at least 2x wall time and no trust gain should halt capability expansion even before that set is complete.

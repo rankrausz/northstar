@@ -178,7 +178,9 @@ def _handle_stop(
         return {}
     pending_decision = task.pending_decision
     if pending_decision is not None:
-        current = snapshot_repository(repository, task.starting_commit)
+        current = snapshot_repository(
+            repository, task.starting_commit, check_artifacts=task.check_artifacts
+        )
         if pending_decision.response is not None:
             reason = "the retained decision response has not been resolved"
             return _continue_or_withhold(
@@ -209,7 +211,9 @@ def _handle_stop(
             ),
         )
 
-    current = snapshot_repository(repository, task.starting_commit)
+    current = snapshot_repository(
+        repository, task.starting_commit, check_artifacts=task.check_artifacts
+    )
     admission = task.admission
     if not task.intent_is_current:
         reason = "the sparse intent is missing or stale"
@@ -237,7 +241,7 @@ def _handle_stop(
             ),
         )
 
-    if not working_tree_is_clean(repository):
+    if not working_tree_is_clean(repository, check_artifacts=task.check_artifacts):
         reason = "the working tree is dirty and the task changes are not committed"
         return _continue_or_withhold(
             repository,

@@ -59,6 +59,7 @@ class RepositorySnapshot:
     untracked_files: tuple[UntrackedFileEvidence, ...]
     untracked_file_count: int
     untracked_files_truncated: bool
+    untracked_paths: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -105,16 +106,34 @@ class _BoundedBytes:
         return self.bytes().decode("utf-8", "replace")
 
 
-def snapshot_repository(repository: Repository, starting_commit: str) -> RepositorySnapshot:
-    """Capture the task-visible repository state and an exact content fingerprint."""
+def snapshot_repository(
+    repository: Repository,
+    starting_commit: str,
+    *,
+    check_artifacts: tuple[str, ...] = (),
+) -> RepositorySnapshot:
+    """Capture the task-visible repository state and an exact content fingerprint.
 
+    *check_artifacts* names untracked paths that a configured check created
+    during the current task, as established by `collect_evidence`. Those paths
+    are left out of the snapshot entirely so that running the configured checks
+    does not move the fingerprint that the checks are measured against. Every
+    other untracked path is still hashed by name, mode, and exact content, and
+    tracked state is hashed regardless.
+
+    The status inspection deliberately excludes untracked files: they are
+    covered exactly, path by path, by the listing below, so asking status for
+    them would only reintroduce the attributed paths into the fingerprint.
+    """
+
+    artifacts = frozenset(check_artifacts)
     head = _git_bytes(repository, "rev-parse", "--verify", "HEAD^{commit}").strip()
     status_before = _git_stream(
         repository,
         "status",
         "--porcelain=v1",
         "-z",
-        "--untracked-files=all",
+        "--untracked-files=no",
     )
     diff_preview = _BoundedBytes(MAX_DIFF_BYTES)
     diff_result = _git_stream(
@@ -128,7 +147,7 @@ def snapshot_repository(repository: Repository, starting_commit: str) -> Reposit
     )
 
     digest = hashlib.sha256()
-    _hash_part(digest, b"northstar-repository-snapshot-v2")
+    _hash_part(digest, b"northstar-repository-snapshot-v3")
     _hash_part(digest, starting_commit.encode("utf-8"))
     _hash_part(digest, head)
     _hash_stream_part(digest, status_before)
@@ -136,11 +155,14 @@ def snapshot_repository(repository: Repository, starting_commit: str) -> Reposit
 
     remaining_content = MAX_UNTRACKED_CONTENT_BYTES
     untracked_files: list[UntrackedFileEvidence] = []
-    untracked_file_count = 0
+    untracked_paths: list[str] = []
 
     def inspect_path(raw_path: bytes) -> None:
-        nonlocal remaining_content, untracked_file_count
-        untracked_file_count += 1
+        nonlocal remaining_content
+        display_path = _display_path(raw_path)
+        if display_path in artifacts:
+            return
+        untracked_paths.append(display_path)
         _hash_part(digest, raw_path)
         keep_evidence = len(untracked_files) < MAX_UNTRACKED_FILES
         evidence, mode, content_digest = _inspect_untracked_path(
@@ -154,7 +176,7 @@ def snapshot_repository(repository: Repository, starting_commit: str) -> Reposit
             untracked_files.append(evidence)
             remaining_content -= min(remaining_content, evidence.size_bytes)
 
-    untracked_listing = _git_nul_paths(
+    _git_nul_paths(
         repository,
         "ls-files",
         "--others",
@@ -168,7 +190,7 @@ def snapshot_repository(repository: Repository, starting_commit: str) -> Reposit
         "status",
         "--porcelain=v1",
         "-z",
-        "--untracked-files=all",
+        "--untracked-files=no",
     )
     diff_after = _git_stream(
         repository,
@@ -178,18 +200,26 @@ def snapshot_repository(repository: Repository, starting_commit: str) -> Reposit
         starting_commit,
         "--",
     )
-    untracked_listing_after = _git_stream(
+    paths_after: list[str] = []
+
+    def collect_path(raw_path: bytes) -> None:
+        display_path = _display_path(raw_path)
+        if display_path not in artifacts:
+            paths_after.append(display_path)
+
+    _git_nul_paths(
         repository,
         "ls-files",
         "--others",
         "--exclude-standard",
         "-z",
+        visitor=collect_path,
     )
     if (
         head != head_after
         or status_before != status_after
         or diff_result != diff_after
-        or untracked_listing != untracked_listing_after
+        or untracked_paths != paths_after
     ):
         raise NorthstarError("repository changed while it was inspected; retry")
 
@@ -198,8 +228,9 @@ def snapshot_repository(repository: Repository, starting_commit: str) -> Reposit
         tracked_diff=diff_preview.text(),
         tracked_diff_truncated=diff_preview.truncated,
         untracked_files=tuple(untracked_files),
-        untracked_file_count=untracked_file_count,
-        untracked_files_truncated=untracked_file_count > len(untracked_files),
+        untracked_file_count=len(untracked_paths),
+        untracked_files_truncated=len(untracked_paths) > len(untracked_files),
+        untracked_paths=tuple(untracked_paths),
     )
 
 
@@ -288,9 +319,22 @@ def collect_evidence(
 ) -> tuple[Task, Evidence]:
     """Run configured checks and persist evidence tied to the resulting files."""
 
-    before = snapshot_repository(repository, task.starting_commit)
+    artifacts = task.check_artifacts
+    before = snapshot_repository(
+        repository, task.starting_commit, check_artifacts=artifacts
+    )
     checks = tuple(run_check(repository, check) for check in config.checks)
-    after = snapshot_repository(repository, task.starting_commit)
+    after = snapshot_repository(
+        repository, task.starting_commit, check_artifacts=artifacts
+    )
+    if before.fingerprint != after.fingerprint:
+        after, artifacts = _attribute_check_artifacts(
+            repository,
+            starting_commit=task.starting_commit,
+            before=before,
+            after=after,
+            artifacts=artifacts,
+        )
     if before.fingerprint != after.fingerprint:
         checks = tuple(
             replace(
@@ -315,9 +359,48 @@ def collect_evidence(
         checks=checks,
     )
     updated = store_evidence(
-        repository, session_id=task.session_id, evidence=evidence
+        repository,
+        session_id=task.session_id,
+        evidence=evidence,
+        check_artifacts=artifacts,
     )
     return updated, evidence
+
+
+def _attribute_check_artifacts(
+    repository: Repository,
+    *,
+    starting_commit: str,
+    before: RepositorySnapshot,
+    after: RepositorySnapshot,
+    artifacts: tuple[str, ...],
+) -> tuple[RepositorySnapshot, tuple[str, ...]]:
+    """Attribute purely additive untracked output to the checks that just ran.
+
+    A configured check that only adds new untracked files leaves every path the
+    evidence describes byte-identical, so the recorded state still matches the
+    state the check consumed and the result remains verified. Anything else the
+    checks did — a tracked edit, a deletion, a new commit, or a change to a file
+    that already existed — falsifies the evidence and must not be attributed.
+
+    Rather than trust a path-by-path comparison, this re-snapshots while
+    excluding the newly appeared paths and requires the fingerprint to equal the
+    pre-check fingerprint exactly. That equality is the proof that the additions
+    were the only difference. The attributed paths are returned so they can be
+    retained on the task, reported in the admission packet, and left out of
+    later snapshots of the same task.
+    """
+
+    created = tuple(sorted(set(after.untracked_paths) - set(before.untracked_paths)))
+    if not created:
+        return after, artifacts
+    candidate = tuple(sorted(set(artifacts) | set(created)))
+    verified = snapshot_repository(
+        repository, starting_commit, check_artifacts=candidate
+    )
+    if verified.fingerprint != before.fingerprint:
+        return after, artifacts
+    return verified, candidate
 
 
 def deterministic_blockers(task: Task) -> tuple[str, ...]:
@@ -378,7 +461,9 @@ def record_agent_admission(
     task = load_task(repository, session_id)
     if task.evidence is None or task.evidence.fingerprint != fingerprint:
         raise NorthstarError("admission fingerprint does not match collected evidence")
-    current = snapshot_repository(repository, task.starting_commit)
+    current = snapshot_repository(
+        repository, task.starting_commit, check_artifacts=task.check_artifacts
+    )
     if current.fingerprint != fingerprint:
         raise NorthstarError("repository changed after evidence collection; review again")
     if task.review_requested_fingerprint != fingerprint:

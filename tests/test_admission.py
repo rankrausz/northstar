@@ -281,7 +281,69 @@ class SnapshotAndCheckTests(AdmissionTestCase):
         self.assertEqual(missing.state, CHECK_AMBIGUOUS)
         self.assertIn("could not launch", missing.stderr)
 
-    def test_check_that_changes_files_is_not_verified_for_final_fingerprint(self) -> None:
+    def test_check_that_rewrites_reviewed_content_is_not_verified(self) -> None:
+        self.start_task()
+        task = load_task(self.repository, "session-1")
+        config = Config(
+            version=1,
+            checks=(
+                Check(
+                    (
+                        sys.executable,
+                        "-c",
+                        "from pathlib import Path; "
+                        "Path('generated.txt').write_text('x'); "
+                        "Path('README.md').write_text('rewritten by the check\\n')",
+                    ),
+                    5,
+                ),
+            ),
+        )
+
+        updated, evidence = collect_evidence(
+            self.repository, config, task, proposed_final_message="Done"
+        )
+
+        self.assertEqual(evidence.checks[0].state, CHECK_NOT_VERIFIED)
+        self.assertIn("repository changed", evidence.checks[0].stderr)
+        self.assertEqual(updated.check_artifacts, ())
+        self.assertIn(
+            "generated.txt", [item.path for item in evidence.untracked_files]
+        )
+
+    def test_check_generated_artifacts_are_attributed_not_ignored(self) -> None:
+        self.start_task()
+        task = load_task(self.repository, "session-1")
+        starting_commit = self.git("rev-parse", "HEAD").stdout.strip()
+        before = snapshot_repository(self.repository, starting_commit)
+        config = Config(
+            version=1,
+            checks=(
+                Check(
+                    (
+                        sys.executable,
+                        "-c",
+                        "from pathlib import Path; "
+                        "Path('build-cache').mkdir(); "
+                        "Path('build-cache/out.bin').write_bytes(b'\\0generated')",
+                    ),
+                    5,
+                ),
+            ),
+        )
+
+        updated, evidence = collect_evidence(
+            self.repository, config, task, proposed_final_message="Done"
+        )
+
+        self.assertEqual(evidence.checks[0].state, CHECK_CONFIRMED_SUCCESS)
+        self.assertEqual(evidence.fingerprint, before.fingerprint)
+        self.assertEqual(updated.check_artifacts, ("build-cache/out.bin",))
+        self.assertEqual(evidence.untracked_files, ())
+        self.assertEqual(evidence.untracked_file_count, 0)
+        self.assertIn("build-cache/out.bin", render_admission_request(updated))
+
+    def test_attributed_artifact_does_not_hide_a_later_file_at_a_new_path(self) -> None:
         self.start_task()
         task = load_task(self.repository, "session-1")
         config = Config(
@@ -297,13 +359,187 @@ class SnapshotAndCheckTests(AdmissionTestCase):
                 ),
             ),
         )
-
-        _, evidence = collect_evidence(
+        updated, evidence = collect_evidence(
             self.repository, config, task, proposed_final_message="Done"
         )
+        self.assertEqual(updated.check_artifacts, ("generated.txt",))
 
-        self.assertEqual(evidence.checks[0].state, CHECK_NOT_VERIFIED)
-        self.assertIn("repository changed", evidence.checks[0].stderr)
+        (self.root / "stray.txt").write_text("authored later\n", encoding="utf-8")
+        current = snapshot_repository(
+            self.repository,
+            task.starting_commit,
+            check_artifacts=updated.check_artifacts,
+        )
+
+        self.assertNotEqual(current.fingerprint, evidence.fingerprint)
+        self.assertEqual(current.untracked_paths, ("stray.txt",))
+
+
+class CheckArtifactStopTests(AdmissionTestCase):
+    """The observed V0 integration failure: the check mutates the repository.
+
+    `python -m unittest` writes bytecode caches next to the test modules it
+    imports. Before check artifacts were attributed, that ordinary passing run
+    changed the fingerprint of the evidence it belonged to, so the check was
+    reported as not verified, completion was withheld, and every repair attempt
+    regenerated the same bytecode.
+    """
+
+    def setUp(self) -> None:
+        super().setUp()
+        tests_directory = self.root / "tests"
+        tests_directory.mkdir()
+        (tests_directory / "test_claim.py").write_text(
+            "import unittest\n\n\n"
+            "class ClaimTests(unittest.TestCase):\n"
+            "    def test_claim_is_recorded(self) -> None:\n"
+            "        self.assertTrue(True)\n",
+            encoding="utf-8",
+        )
+        self.commit_all("Add acceptance tests")
+        self.set_checks(
+            [
+                {
+                    "command": [
+                        sys.executable,
+                        "-m",
+                        "unittest",
+                        "discover",
+                        "-s",
+                        "tests",
+                    ],
+                    "timeout_seconds": 60,
+                }
+            ]
+        )
+        # The bytecode side effect is the subject of this fixture, so it must not
+        # depend on how the outer test process was invoked.
+        environment = mock.patch.dict(os.environ)
+        environment.start()
+        self.addCleanup(environment.stop)
+        os.environ.pop("PYTHONDONTWRITEBYTECODE", None)
+
+    def bytecode_files(self) -> list[Path]:
+        return sorted((self.root / "tests" / "__pycache__").glob("*.pyc"))
+
+    def test_passing_check_yields_one_fingerprint_and_one_admission(self) -> None:
+        self.start_task()
+        (self.root / "claim.py").write_text("def claim():\n    return True\n", encoding="utf-8")
+        self.commit_all("Implement the claim function")
+        task = load_task(self.repository, "session-1")
+        before = snapshot_repository(self.repository, task.starting_commit)
+
+        review = self.stop(active=False)
+
+        self.assertTrue(self.bytecode_files(), "the check did not generate bytecode")
+        self.assertEqual(review["decision"], "block")
+        self.assertIn("northstar_admission_packet", review["reason"])
+        reviewed = load_task(self.repository, "session-1")
+        assert reviewed.evidence is not None
+        self.assertEqual(reviewed.evidence.checks[0].state, CHECK_CONFIRMED_SUCCESS)
+        self.assertEqual(reviewed.evidence.fingerprint, before.fingerprint)
+        self.assertEqual(
+            reviewed.check_artifacts,
+            tuple(
+                f"tests/__pycache__/{path.name}" for path in self.bytecode_files()
+            ),
+        )
+
+        record_agent_admission(
+            self.repository,
+            session_id="session-1",
+            data={
+                "fingerprint": reviewed.evidence.fingerprint,
+                "status": ADMISSION_ADMITTED,
+                "reasons": ["The claim function satisfies the goal and its tests"],
+            },
+        )
+
+        self.assertEqual(self.stop(active=True), {})
+        final = load_task(self.repository, "session-1")
+        self.assertEqual(final.admission.status, ADMISSION_ADMITTED)
+        self.assertEqual(
+            [
+                event["type"]
+                for event in final.events
+                if event["type"] in {"evidence_collected", "admission_recorded"}
+            ],
+            ["evidence_collected", "admission_recorded"],
+        )
+        self.assertEqual(
+            [
+                event["type"]
+                for event in final.events
+                if event["type"] == "stop_blocker_recorded"
+            ],
+            ["stop_blocker_recorded"],
+        )
+
+    def test_repeated_check_runs_keep_the_same_fingerprint(self) -> None:
+        self.start_task()
+        (self.root / "claim.py").write_text("def claim():\n    return True\n", encoding="utf-8")
+        self.commit_all("Implement the claim function")
+
+        first_message = (
+            "Done — the claim function is implemented and its tests pass.\n\n"
+            "The next useful step is to start the next planned task."
+        )
+        self.stop(active=False, message=first_message)
+        first = load_task(self.repository, "session-1")
+        assert first.evidence is not None
+        record_agent_admission(
+            self.repository,
+            session_id="session-1",
+            data={
+                "fingerprint": first.evidence.fingerprint,
+                "status": ADMISSION_ADMITTED,
+                "reasons": ["The implementation and handoff satisfy the task"],
+            },
+        )
+
+        changed_message = first_message.replace(
+            "start the next planned task", "deploy the completed change"
+        )
+        second_review = self.stop(active=True, message=changed_message)
+
+        self.assertEqual(second_review["decision"], "block")
+        second = load_task(self.repository, "session-1")
+        assert second.evidence is not None
+        self.assertEqual(second.evidence.checks[0].state, CHECK_CONFIRMED_SUCCESS)
+        self.assertEqual(second.evidence.fingerprint, first.evidence.fingerprint)
+        self.assertEqual(second.check_artifacts, first.check_artifacts)
+
+    def test_source_edit_during_the_check_still_invalidates_the_result(self) -> None:
+        self.start_task()
+        claim = self.root / "claim.py"
+        claim.write_text("def claim():\n    return True\n", encoding="utf-8")
+        self.commit_all("Implement the claim function")
+        self.set_checks(
+            [
+                {
+                    "command": [
+                        sys.executable,
+                        "-c",
+                        "import subprocess, sys, pathlib; "
+                        "subprocess.run("
+                        "[sys.executable, '-m', 'unittest', 'discover', '-s', 'tests'], "
+                        "check=True); "
+                        "pathlib.Path('claim.py').write_text("
+                        "'def claim():\\n    return False\\n')",
+                    ],
+                    "timeout_seconds": 60,
+                }
+            ]
+        )
+
+        response = self.stop(active=False)
+
+        self.assertTrue(self.bytecode_files(), "the check did not generate bytecode")
+        self.assertEqual(response["decision"], "block")
+        self.assertNotIn("northstar_admission_packet", response["reason"])
+        self.assertIn(CHECK_NOT_VERIFIED, response["reason"])
+        task = load_task(self.repository, "session-1")
+        self.assertEqual(task.check_artifacts, ())
 
 
 class StopAdmissionTests(AdmissionTestCase):

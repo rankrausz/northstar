@@ -1,0 +1,81 @@
+{
+  "admission": null,
+  "check_artifacts": [
+    "tests/__pycache__/test_claim.cpython-313.pyc"
+  ],
+  "events": [
+    {
+      "sequence": 1,
+      "turn_id": "turn-1",
+      "type": "session_started"
+    },
+    {
+      "message_count": 1,
+      "sequence": 2,
+      "type": "intent_recorded"
+    },
+    {
+      "fingerprint": "7777777777777777777777777777777777777777777777777777777777777777",
+      "sequence": 3,
+      "type": "evidence_collected"
+    }
+  ],
+  "evidence": {
+    "checks": [
+      {
+        "command": [
+          "python3",
+          "-m",
+          "unittest",
+          "discover",
+          "-s",
+          "tests"
+        ],
+        "ended_at": "2026-09-02T00:00:01Z",
+        "exit_code": 0,
+        "output_truncated": false,
+        "started_at": "2026-09-02T00:00:00Z",
+        "state": "confirmed success",
+        "stderr": "",
+        "stdout": "OK\n",
+        "timeout_seconds": 120
+      }
+    ],
+    "collected_at": "2026-09-02T00:00:01Z",
+    "fingerprint": "7777777777777777777777777777777777777777777777777777777777777777",
+    "proposed_final_message": "Done — the file-backed claim function is implemented and verified.",
+    "tracked_diff": "diff --git a/claim.py b/claim.py\n",
+    "tracked_diff_truncated": false,
+    "untracked_file_count": 0,
+    "untracked_files": [],
+    "untracked_files_truncated": false
+  },
+  "intent": {
+    "explicit_constraints": [
+      "Use only the Python standard library"
+    ],
+    "explicit_non_goals": [
+      "Unrelated capabilities"
+    ],
+    "goal": "Implement the file-backed claim function",
+    "unresolved_product_uncertainty": []
+  },
+  "intent_message_count": 1,
+  "lifecycle": "implementation",
+  "original_prompt": "Implement the file-backed claim function described by its docstring.",
+  "pending_decision": null,
+  "phase": "executing",
+  "resolved_decisions": [],
+  "review_requested_fingerprint": null,
+  "session_id": "frozen-task-state-v7",
+  "starting_commit": "4560dce0e1d5a1a1c9a0a4a08d4a9b6d2e6f7a91",
+  "stop_blocker": null,
+  "user_messages": [
+    {
+      "prompt": "Implement the file-backed claim function described by its docstring.",
+      "turn_id": "turn-1"
+    }
+  ],
+  "version": 7,
+  "working_tree_clean": true
+}

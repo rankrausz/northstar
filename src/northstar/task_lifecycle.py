@@ -109,6 +109,7 @@ def start_or_update_task(
         resolved_decisions=(),
         phase=PHASE_LIGHTWEIGHT,
         evidence=None,
+        check_artifacts=(),
         admission=None,
         review_requested_fingerprint=None,
         stop_blocker=None,
@@ -229,7 +230,11 @@ def resolve_decision(
 
 @locked_repository_operation
 def store_evidence(
-    repository: Repository, *, session_id: str, evidence: Evidence
+    repository: Repository,
+    *,
+    session_id: str,
+    evidence: Evidence,
+    check_artifacts: tuple[str, ...] = (),
 ) -> Task:
     task = load_task(repository, session_id)
     if not task.intent_is_current:
@@ -243,6 +248,7 @@ def store_evidence(
         version=TASK_VERSION,
         phase=PHASE_EXECUTING,
         evidence=evidence,
+        check_artifacts=check_artifacts,
         admission=None,
         review_requested_fingerprint=None,
         events=append_event(task.events, "evidence_collected", fingerprint=evidence.fingerprint),
@@ -428,7 +434,11 @@ def _prepare_lightweight_promotion(
             )
         from northstar.admission import snapshot_repository
 
-        current = snapshot_repository(repository, active.starting_commit)
+        current = snapshot_repository(
+            repository,
+            active.starting_commit,
+            check_artifacts=active.check_artifacts,
+        )
         if admission.fingerprint != current.fingerprint:
             raise NorthstarError(
                 "the active implementation task's admission is stale; review it "

@@ -22,6 +22,7 @@ from northstar.core import (
     northstar_is_enabled,
     set_northstar_enabled,
     status,
+    working_tree_is_clean,
 )
 
 
@@ -418,6 +419,47 @@ class StatusTests(RepositoryTestCase):
         self.assertTrue(northstar_is_enabled(repository))
         self.assertFalse((root / DISABLED_RELATIVE_PATH).exists())
         self.assertFalse(set_northstar_enabled(repository, enabled=True))
+
+
+class WorkingTreeTests(RepositoryTestCase):
+    def test_only_attributed_check_artifacts_leave_the_tree_clean(self) -> None:
+        root = self.make_repository()
+        self.initialize(root)
+        self.git(root, "add", ".codex/hooks.json", ".northstar/config.json")
+        self.git(root, "commit", "--quiet", "-m", "Initialize Northstar")
+        repository, _ = status(root)
+        artifact = root / "cache" / "module.bin"
+        artifact.parent.mkdir()
+        artifact.write_bytes(b"generated")
+
+        self.assertFalse(working_tree_is_clean(repository))
+        self.assertTrue(
+            working_tree_is_clean(repository, check_artifacts=("cache/module.bin",))
+        )
+
+        (root / "authored.txt").write_text("authored\n", encoding="utf-8")
+        self.assertFalse(
+            working_tree_is_clean(repository, check_artifacts=("cache/module.bin",))
+        )
+
+    def test_attributed_artifacts_do_not_excuse_tracked_changes(self) -> None:
+        root = self.make_repository()
+        self.initialize(root)
+        self.git(root, "add", ".codex/hooks.json", ".northstar/config.json")
+        self.git(root, "commit", "--quiet", "-m", "Initialize Northstar")
+        repository, _ = status(root)
+        artifacts = ("cache/module.bin", "README.md", "RENAMED.md")
+        (root / "cache").mkdir()
+        (root / "cache" / "module.bin").write_bytes(b"generated")
+
+        self.git(root, "mv", "README.md", "RENAMED.md")
+
+        self.assertFalse(working_tree_is_clean(repository, check_artifacts=artifacts))
+
+        self.git(root, "mv", "RENAMED.md", "README.md")
+        (root / "README.md").write_text("edited\n", encoding="utf-8")
+
+        self.assertFalse(working_tree_is_clean(repository, check_artifacts=artifacts))
 
 
 class AtomicWriteTests(unittest.TestCase):

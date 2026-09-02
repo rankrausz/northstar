@@ -129,8 +129,8 @@ northstar on
 ```
 
 `status` shows whether assurance is on, the active task and phase, preserved
-prompt and intent, decision state, repository fingerprint, check evidence, and
-admission result. `off` makes the installed hooks bypass Northstar without
+prompt and intent, decision state, repository fingerprint, check evidence, any
+files the configured checks generated, and admission result. `off` makes the installed hooks bypass Northstar without
 changing tracked hook configuration. `on` archives all session records that
 crossed the disabled interval as bypassed and starts fresh assurance from the
 next Codex prompt; it does not claim continuity across the disabled interval.

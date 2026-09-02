@@ -6,8 +6,8 @@ from dataclasses import dataclass
 from typing import Any
 
 
-TASK_VERSION = 6
-SUPPORTED_TASK_VERSIONS = frozenset({1, 2, 3, 4, 5, 6})
+TASK_VERSION = 7
+SUPPORTED_TASK_VERSIONS = frozenset({1, 2, 3, 4, 5, 6, 7})
 
 INTENT_FIELDS = (
     "goal",
@@ -236,6 +236,7 @@ class Task:
     resolved_decisions: tuple[Decision, ...]
     phase: str
     evidence: Evidence | None
+    check_artifacts: tuple[str, ...]
     admission: Admission | None
     review_requested_fingerprint: str | None
     stop_blocker: StopBlocker | None

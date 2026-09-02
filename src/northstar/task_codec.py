@@ -58,6 +58,7 @@ _ADDITIVE_DEFAULTS: dict[str, Any] = {
     "pending_decision": None,
     "resolved_decisions": [],
     "evidence": None,
+    "check_artifacts": [],
     "admission": None,
     "review_requested_fingerprint": None,
     "stop_blocker": None,
@@ -119,6 +120,7 @@ def encode_task(task: Task) -> dict[str, Any]:
         ],
         "phase": task.phase,
         "evidence": None if task.evidence is None else task.evidence.to_dict(),
+        "check_artifacts": list(task.check_artifacts),
         "admission": None if task.admission is None else task.admission.to_dict(),
         "review_requested_fingerprint": task.review_requested_fingerprint,
         "stop_blocker": (
@@ -243,6 +245,7 @@ def validate_task(task: Task, path: Path) -> None:
             raise NorthstarError(
                 f"{path} resolved decisions must contain a response and resolution"
             )
+    _parse_check_artifacts(list(task.check_artifacts), f"{path} check_artifacts")
     if task.evidence is None and task.review_requested_fingerprint is not None:
         raise NorthstarError(f"{path} has admission state without evidence")
     if (
@@ -286,6 +289,7 @@ def validate_task(task: Task, path: Path) -> None:
         if (
             task.resolved_decisions
             or task.evidence is not None
+            or task.check_artifacts
             or task.admission is not None
             or task.stop_blocker is not None
         ):
@@ -319,6 +323,9 @@ def _decode_current_record(data: dict[str, Any], path: Path) -> Task:
         raise NorthstarError(f"{path} resolved_decisions must be an array")
     raw_evidence = data["evidence"]
     evidence = None if raw_evidence is None else _parse_evidence(raw_evidence, f"{path} evidence")
+    check_artifacts = _parse_check_artifacts(
+        data["check_artifacts"], f"{path} check_artifacts"
+    )
     raw_admission = data["admission"]
     admission = None if raw_admission is None else _parse_admission(raw_admission, f"{path} admission")
     raw_stop_blocker = data["stop_blocker"]
@@ -344,6 +351,7 @@ def _decode_current_record(data: dict[str, Any], path: Path) -> Task:
         ),
         phase=data["phase"],
         evidence=evidence,
+        check_artifacts=check_artifacts,
         admission=admission,
         review_requested_fingerprint=data["review_requested_fingerprint"],
         stop_blocker=stop_blocker,
@@ -494,6 +502,16 @@ def _parse_evidence(data: Any, label: str) -> Evidence:
             for index, item in enumerate(data["checks"])
         ),
     )
+
+
+def _parse_check_artifacts(data: Any, label: str) -> tuple[str, ...]:
+    if not isinstance(data, list) or any(
+        not isinstance(item, str) or not item for item in data
+    ):
+        raise NorthstarError(f"{label} must be an array of non-empty paths")
+    if list(data) != sorted(set(data)):
+        raise NorthstarError(f"{label} must be sorted and free of duplicates")
+    return tuple(data)
 
 
 def _parse_admission(data: Any, label: str) -> Admission:

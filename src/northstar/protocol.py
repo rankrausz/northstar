@@ -241,6 +241,7 @@ def admission_protocol(task: Task) -> str:
         "untracked_files": [item.to_dict() for item in evidence.untracked_files],
         "untracked_file_count": evidence.untracked_file_count,
         "untracked_files_truncated": evidence.untracked_files_truncated,
+        "check_artifacts": list(task.check_artifacts),
         "configured_checks": [check.to_dict() for check in evidence.checks],
         "proposed_final_message": evidence.proposed_final_message,
     }
@@ -261,8 +262,12 @@ def admission_protocol(task: Task) -> str:
         + "` to `"
         + command("admission_record", task.session_id)
         + f"` using fingerprint `{evidence.fingerprint}` and non-empty reasons. If "
-        "withheld, repair fixable problems without asking the user and retry. Any "
-        "repository edit invalidates this review."
+        "withheld, repair fixable problems without asking the user and retry. "
+        "`check_artifacts` lists untracked files the configured checks generated "
+        "while running; they are attributed to those commands rather than to the "
+        "change under review, and are already excluded from the fingerprint, so "
+        "they need no cleanup or ignore rule. Any other repository edit "
+        "invalidates this review."
     )
 
 
